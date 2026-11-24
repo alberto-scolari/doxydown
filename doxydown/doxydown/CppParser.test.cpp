@@ -10,7 +10,7 @@
 #include <doxydown/StyleOption.hpp>
 #include <doxydown/entities/EntityRegistry.hpp>
 
-#include <tests/utils.hpp>
+#include <doxydown/tests/utils.hpp>
 
 #include <gtest/gtest.h>
 

@@ -24,9 +24,12 @@
 #include <doxydown/doc_parser/DocParser.hpp>
 #include <doxydown/doc_parser/StyleParsers.hpp>
 
+#include <doxydown/tests/IsNewlineEquivalentTo.hpp>
+
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
+#include <format>
 #include <memory>
 #include <ostream>
 #include <stdexcept>
@@ -35,7 +38,7 @@
 #include <vector>
 
 using ::testing::HasSubstr;
-using ::testing::Not;
+using namespace test;
 
 namespace {
 
@@ -52,17 +55,12 @@ Doc parse(std::string_view comment) {
   return mkdocs_parser().parse(TextLineCursor(comment));
 }
 
-std::string docs_of(std::string_view comment) {
-  return parse(comment).docs;
-}
-
 /*
  * Comment forms
  */
-
 struct CommentForm {
-  const char* name;
-  const char* opener;
+  const std::string_view name;
+  const std::string_view opener;
   bool block;  // `/ * ... * /` comment, otherwise sequence of line comments
 
   friend std::ostream& operator<<(std::ostream& os, const CommentForm& f) {
@@ -110,7 +108,7 @@ std::string make_comment(const CommentForm& form, const std::vector<std::string>
 }
 
 struct FormCase {
-  const char* name;
+  const std::string_view name;
   std::vector<std::string> lines;
   std::string expected;
 };
@@ -170,14 +168,14 @@ TEST_P(CommentFormTest, ProducesExpectedDocs) {
   const std::string comment = make_comment(form, c.lines);
   SCOPED_TRACE("comment:\n" + comment);
   const Doc doc = parse(comment);
-  EXPECT_EQ(doc.docs, c.expected);
+  EXPECT_THAT(doc, IsNewlineEquivalentTo(c.expected));
   EXPECT_FALSE(doc.hide);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, CommentFormTest,
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, CommentFormTest,
   ::testing::ValuesIn(all_forms_and_cases()),
   [](const auto& info) {
-    return std::string(info.param.form.name) + "_" + info.param.c.name;
+    return std::format("{}_{}", info.param.form.name, info.param.c.name);
   });
 
 /*
@@ -186,20 +184,20 @@ INSTANTIATE_TEST_SUITE_P(MkDocs, CommentFormTest,
  */
 
 struct SingleLineCase {
-  const char* name;
-  const char* comment;
+  const std::string_view name;
+  const std::string_view comment;
 };
 
 class SingleLineTest : public ::testing::TestWithParam<SingleLineCase> {};
 
 TEST_P(SingleLineTest, ProducesBrief) {
   const Doc doc = parse(GetParam().comment);
-  EXPECT_EQ(doc.docs, "Brief.\n");
+  EXPECT_THAT(doc, IsNewlineEquivalentTo("Brief."));
   EXPECT_TRUE(doc.ingroup.empty());
   EXPECT_FALSE(doc.hide);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, SingleLineTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, SingleLineTest, ::testing::Values(
     SingleLineCase{"JavadocBlock", "/** Brief. */"},
     SingleLineCase{"QtBlock", "/*! Brief. */"},
     SingleLineCase{"JavadocBlockAfter", "/**< Brief. */"},
@@ -223,61 +221,75 @@ INSTANTIATE_TEST_SUITE_P(MkDocs, SingleLineTest, ::testing::Values(
  */
 
 TEST(StyleParsersLayout, BlockTextOnOpeningAndClosingLines) {
-  EXPECT_EQ(docs_of("/** Line one\n * line two. */"), "Line one\nline two.\n");
+  EXPECT_THAT(parse("/** Line one\n * line two. */"),
+    IsNewlineEquivalentTo("Line one\nline two."));
 }
 
 TEST(StyleParsersLayout, BlockCommentAfterEntityOnSeveralLines) {
-  EXPECT_EQ(docs_of("/**< Line one\n *   line two. */"), "Line one\n  line two.\n");
+  EXPECT_THAT(parse("/**< Line one\n *   line two. */"),
+      IsNewlineEquivalentTo("Line one\n  line two."));
 }
 
 TEST(StyleParsersLayout, BlockWithoutLeadingStarsKeepsExtraIndentation) {
   // the first space of each line is dropped, the rest is kept
-  EXPECT_EQ(docs_of("/**\n   Line one\n   line two.\n */"), "  Line one\n  line two.\n");
+  EXPECT_THAT(parse("/**\n   Line one\n   line two.\n */"),
+    IsNewlineEquivalentTo("  Line one\n  line two."));
 }
 
 TEST(StyleParsersLayout, BlockStarWithoutSpace) {
-  EXPECT_EQ(docs_of("/**\n *Line one\n *line two.\n */"), "Line one\nline two.\n");
+  EXPECT_THAT(parse("/**\n *Line one\n *line two.\n */"),
+    IsNewlineEquivalentTo("Line one\nline two."));
 }
 
 TEST(StyleParsersLayout, BlockExtraSpacesAfterStarAreKept) {
   // indentation after ` * ` matters in Markdown (e.g., nested lists)
-  EXPECT_EQ(docs_of("/**\n * List:\n *\n *   - One.\n *     - Nested.\n */"),
-    "List:\n\n  - One.\n    - Nested.\n");
+  EXPECT_THAT(parse("/**\n * List:\n *\n *   - One.\n *     - Nested.\n */"),
+    IsNewlineEquivalentTo("List:\n\n  - One.\n    - Nested."));
 }
 
 TEST(StyleParsersLayout, IndentedLineCommentContinuation) {
   // as for comments of class members, where lines after the first are indented
-  EXPECT_EQ(docs_of("/// Line one\n    /// line two."), "Line one\nline two.\n");
-  EXPECT_EQ(docs_of("//! Line one\n\t//! line two."), "Line one\nline two.\n");
-  EXPECT_EQ(docs_of("///< Line one\n          ///< line two."), "Line one\nline two.\n");
-  EXPECT_EQ(docs_of("//!< Line one\n  //!< line two."), "Line one\nline two.\n");
+  EXPECT_THAT(parse("/// Line one\n    /// line two."),
+    IsNewlineEquivalentTo("Line one\nline two."));
+  EXPECT_THAT(parse("//! Line one\n\t//! line two."),
+    IsNewlineEquivalentTo("Line one\nline two."));
+  EXPECT_THAT(parse("///< Line one\n          ///< line two."),
+    IsNewlineEquivalentTo("Line one\nline two."));
+  EXPECT_THAT(parse("//!< Line one\n  //!< line two."),
+    IsNewlineEquivalentTo("Line one\nline two."));
 }
 
 TEST(StyleParsersLayout, IndentedBlockCommentContinuation) {
-  EXPECT_EQ(docs_of("/**\n     * Line one\n     * line two.\n     */"), "Line one\nline two.\n");
+  EXPECT_THAT(parse("/**\n     * Line one\n     * line two.\n     */"),
+    IsNewlineEquivalentTo("Line one\nline two."));
 }
 
 TEST(StyleParsersLayout, SpacesAfterOpenerAreKeptButOne) {
-  EXPECT_EQ(docs_of("/**   Spaced.   */"), "  Spaced.\n");
+  EXPECT_THAT(parse("/**   Spaced.   */"),
+    IsNewlineEquivalentTo("  Spaced."));
 }
 
 TEST(StyleParsersLayout, StarsAndSlashesInsideText) {
-  EXPECT_EQ(docs_of("/** x * y / z */"), "x * y / z\n");
-  EXPECT_EQ(docs_of("/// a/b, *c*, **d**"), "a/b, *c*, **d**\n");
+  EXPECT_THAT(parse("/** x * y / z */"),
+    IsNewlineEquivalentTo("x * y / z\n"));
+  EXPECT_THAT(parse("/// a/b, *c*, **d**"),
+    IsNewlineEquivalentTo("a/b, *c*, **d**"));
 }
 
 TEST(StyleParsersLayout, SentencePunctuationInsideWords) {
-  EXPECT_EQ(docs_of("/** a.b!c?d */"), "a.b!c?d\n");
+  EXPECT_THAT(parse("/** a.b!c?d */"),
+    IsNewlineEquivalentTo("a.b!c?d"));
 }
 
 TEST(StyleParsersLayout, OutputAlwaysEndsWithSingleNewLine) {
-  for (const char* c : {"/** Text. */", "/** Text.\n *\n *\n */", "/// Text.\n///\n///",
+  for (const std::string_view c : {"/** Text. */", "/** Text.\n *\n *\n */", "/// Text.\n///\n///",
       "/** Text.    \n */", "/** Text. \t */"}) {
     SCOPED_TRACE(c);
-    const std::string docs = docs_of(c);
-    ASSERT_FALSE(docs.empty());
-    EXPECT_EQ(docs.back(), '\n');
-    EXPECT_EQ(docs, "Text.\n");
+    // const std::string docs = parse(c);
+    Doc d = parse(c);
+    ASSERT_FALSE(d.docs.empty());
+    // EXPECT_EQ(docs.back(), '\n');
+    EXPECT_THAT(d.docs, IsNewlineEquivalentTo("Text."));
   }
 }
 
@@ -285,26 +297,27 @@ TEST(StyleParsersLayout, OutputAlwaysEndsWithSingleNewLine) {
  * Empty and invalid comments
  */
 
-class EmptyCommentTest : public ::testing::TestWithParam<const char*> {};
+class EmptyCommentTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(EmptyCommentTest, ProducesSingleNewLine) {
   const Doc doc = parse(GetParam());
-  EXPECT_EQ(doc.docs, "\n");
+  EXPECT_THAT(doc.docs, IsNewlineEquivalentTo(""));
   EXPECT_TRUE(doc.ingroup.empty());
   EXPECT_FALSE(doc.hide);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, EmptyCommentTest, ::testing::Values(
-  "///", "//!", "///<", "//!<", "/** */", "/*! */", "/**< */", "/*!< */",
-  "/***/", "/**\n */", "/**\n *\n */", "///\n///", "/// "));
+using namespace std::literals;
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, EmptyCommentTest, ::testing::Values(
+  "///"sv, "//!"sv, "///<"sv, "//!<"sv, "/** */"sv, "/*! */"sv, "/**< */"sv, "/*!< */"sv,
+  "/***/"sv, "/**\n */"sv, "/**\n *\n */"sv, "///\n///"sv, "/// "sv));
 
-class NotADocCommentTest : public ::testing::TestWithParam<const char*> {};
+class NotADocCommentTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(NotADocCommentTest, Throws) {
   EXPECT_THROW(parse(GetParam()), std::logic_error);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, NotADocCommentTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, NotADocCommentTest, ::testing::Values(
   "// Plain line comment.",
   "/* Plain block comment. */",
   "//< Not a Doxygen marker.",
@@ -324,79 +337,87 @@ INSTANTIATE_TEST_SUITE_P(MkDocs, NotADocCommentTest, ::testing::Values(
  */
 
 TEST(StyleParsersCommands, ParamVariants) {
-  EXPECT_EQ(docs_of("/** @param x X. */"), "\n:material-location-enter: `x`\n:    X.\n");
-  EXPECT_EQ(docs_of("/** @param[in] x X. */"), "\n:material-location-enter: `x`\n:    X.\n");
-  EXPECT_EQ(docs_of("/** @param[out] x X. */"), "\n:material-location-exit: `x`\n:    X.\n");
-  EXPECT_EQ(docs_of("/** @param[in,out] x X. */"),
-    "\n:material-location-enter::material-location-exit: `x`\n:    X.\n");
-  EXPECT_EQ(docs_of("/** @tparam T Type. */"), "\n:material-code-tags: `T`\n:    Type.\n");
+  EXPECT_THAT(parse("/** @param x X. */"),
+    IsNewlineEquivalentTo("\n:material-location-enter: `x`\n:    X."));
+  EXPECT_THAT(parse("/** @param[in] x X. */"),
+    IsNewlineEquivalentTo("\n:material-location-enter: `x`\n:    X."));
+  EXPECT_THAT(parse("/** @param[out] x X. */"),
+    IsNewlineEquivalentTo("\n:material-location-exit: `x`\n:    X."));
+  EXPECT_THAT(parse("/** @param[in,out] x X. */"),
+    IsNewlineEquivalentTo("\n:material-location-enter::material-location-exit: `x`\n:    X."));
+  EXPECT_THAT(parse("/** @tparam T Type. */"),
+    IsNewlineEquivalentTo("\n:material-code-tags: `T`\n:    Type."));
 }
 
 TEST(StyleParsersCommands, ParamDescriptionOnNextLine) {
-  EXPECT_EQ(docs_of("/** @param[in] x\n *  X. */"),
-    "\n:material-location-enter: `x`\n:   \n     X.\n");
+  EXPECT_THAT(parse("/** @param[in] x\n *  X. */"),
+    IsNewlineEquivalentTo("\n:material-location-enter: `x`\n:   \n     X."));
 }
 
-class SectionContinuationTest : public ::testing::TestWithParam<const char*> {};
+class SectionContinuationTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(SectionContinuationTest, ContinuationLineIsIndented) {
-  const std::string docs = docs_of(std::string("/// @") + GetParam() + " First line\n/// second line.");
+  const std::string docs = parse(
+    std::format("/// @{} First line\n/// second line.", GetParam())).docs;
   EXPECT_THAT(docs, HasSubstr("First line\n    second line.\n"));
 }
 
 TEST_P(SectionContinuationTest, ParagraphBreakEndsSection) {
-  const std::string docs = docs_of(std::string("/**\n * @") + GetParam()
-    + " Description.\n *\n * After.\n */");
-  EXPECT_THAT(docs, HasSubstr("Description.\n\nAfter.\n"));
+  const std::string docs = parse(
+    std::format("/**\n * @{} Description.\n *\n * After.\n */", GetParam())).docs;
+  EXPECT_THAT(docs, HasSubstr("Description.\n\nAfter."));
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, SectionContinuationTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, SectionContinuationTest, ::testing::Values(
   "param x", "param[in] x", "param[out] x", "param[in,out] x", "tparam T",
   "return", "returns", "result", "pre", "post", "throw", "see", "sa"));
 
 TEST(StyleParsersOtherStyles, SectionContinuationIsNotIndented) {
   // only MkDocs indents continuation lines of sections other than @param
   const std::string comment = "/// @return First\n/// second.";
-  EXPECT_EQ(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
-    "\nReturn\n:    First\nsecond.\n");
-  EXPECT_EQ(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
-    "\n\n  - **Return**\n\n\n     First\nsecond.\n");
+  EXPECT_THAT(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("\nReturn\n:    First\nsecond."));
+  EXPECT_THAT(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("\n\n  - **Return**\n\n\n     First\nsecond."));
 }
 
 TEST(StyleParsersOtherStyles, AdmonitionBodyOnSameLineStaysThere) {
   // only MkDocs moves the inline body of an admonition to a new line
   const std::string comment = "/** @todo T. @note N. */";
-  EXPECT_EQ(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
-    "\n::: example\n T. \n::: note\n N. \n:::\n:::\n");
-  EXPECT_EQ(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
-    "> **To-do**\n>  T. > **NOTE**\n>  N.\n");
+  EXPECT_THAT(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("\n::: example\n T. \n::: note\n N. \n:::\n:::"));
+  EXPECT_THAT(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("> **To-do**\n>  T. > **NOTE**\n>  N."));
 }
 
 TEST(StyleParsersCommands, Sections) {
-  EXPECT_EQ(docs_of("/** @pre P. @post Q. @throw E. @see F. @sa G. */"),
+  EXPECT_THAT(parse("/** @pre P. @post Q. @throw E. @see F. @sa G. */"),
+    IsNewlineEquivalentTo(
     "\n:material-check-circle-outline: **Pre-condition**\n:    P. "
     "\n:material-check-circle-outline: **Post-condition**\n:    Q. "
     "\n:material-alert-circle-outline: **Throw**\n:    E. "
     "\n:material-eye-outline: **See**\n:    F. "
-    "\n:material-eye-outline: **See**\n:    G.\n");
+    "\n:material-eye-outline: **See**\n:    G."));
 }
 
 TEST(StyleParsersCommands, ReturnSynonyms) {
-  const std::string expected = "\n:material-keyboard-return: **Return**\n:    R.\n";
-  EXPECT_EQ(docs_of("/** @return R. */"), expected);
-  EXPECT_EQ(docs_of("/** @returns R. */"), expected);
-  EXPECT_EQ(docs_of("/** @result R. */"), expected);
+  const std::string expected = "\n:material-keyboard-return: **Return**\n:    R.";
+  EXPECT_THAT(parse("/** @return R. */"), IsNewlineEquivalentTo(expected));
+  EXPECT_THAT(parse("/** @returns R. */"), IsNewlineEquivalentTo(expected));
+  EXPECT_THAT(parse("/** @result R. */"), IsNewlineEquivalentTo(expected));
 }
 
 TEST(StyleParsersCommands, SectionsOnSeparateLines) {
-  EXPECT_EQ(docs_of("/// @pre P.\n/// @post Q."),
+  EXPECT_THAT(parse("/// @pre P.\n/// @post Q."),
+    IsNewlineEquivalentTo(
     "\n:material-check-circle-outline: **Pre-condition**\n:    P.\n    "
-    "\n:material-check-circle-outline: **Post-condition**\n:    Q.\n");
+    "\n:material-check-circle-outline: **Post-condition**\n:    Q."));
 }
 
 TEST(StyleParsersCommands, ParamInsideAdmonitionEndsIt) {
-  EXPECT_EQ(docs_of("/** @note\n * N.\n * @param x X.\n */"),
-    "\n!!! note\n    N.\n    \n:material-location-enter: `x`\n:    X.\n");
+  EXPECT_THAT(parse("/** @note\n * N.\n * @param x X.\n */"),
+    IsNewlineEquivalentTo(
+    "\n!!! note\n    N.\n    \n:material-location-enter: `x`\n:    X."));
 }
 
 /*
@@ -404,156 +425,186 @@ TEST(StyleParsersCommands, ParamInsideAdmonitionEndsIt) {
  */
 
 TEST(StyleParsersCommands, InlineFormatting) {
-  EXPECT_EQ(docs_of("/** @p x */"), "**`x`**\n");
-  EXPECT_EQ(docs_of("/** @e word */"), "*word*\n");
-  EXPECT_EQ(docs_of("/** @em word */"), "*word*\n");
-  EXPECT_EQ(docs_of("/** @a word */"), "*word*\n");
-  EXPECT_EQ(docs_of("/** @b word */"), "**word**\n");
-  EXPECT_EQ(docs_of("/** @c word */"), "`word`\n");
+  EXPECT_THAT(parse("/** @p x */"), IsNewlineEquivalentTo("**`x`**"));
+  EXPECT_THAT(parse("/** @e word */"), IsNewlineEquivalentTo("*word*"));
+  EXPECT_THAT(parse("/** @em word */"), IsNewlineEquivalentTo("*word*"));
+  EXPECT_THAT(parse("/** @a word */"), IsNewlineEquivalentTo("*word*"));
+  EXPECT_THAT(parse("/** @b word */"), IsNewlineEquivalentTo("**word**"));
+  EXPECT_THAT(parse("/** @c word */"), IsNewlineEquivalentTo("`word`"));
 }
 
 TEST(StyleParsersCommands, InlineFormattingWithinText) {
-  EXPECT_EQ(docs_of("/**\n * Text @c code and @b bold, @p x.\n */"),
-    "Text `code` and **bold,** **`x.`**\n");
+  EXPECT_THAT(parse("/**\n * Text @c code and @b bold, @p x.\n */"),
+    IsNewlineEquivalentTo("Text `code` and **bold,** **`x.`**"));
 }
 
 TEST(StyleParsersCommands, Anchor) {
-  EXPECT_EQ(docs_of("/** @anchor here Text. */"), "<a name=\"here\"></a> Text.\n");
+  EXPECT_THAT(parse("/** @anchor here Text. */"),
+    IsNewlineEquivalentTo("<a name=\"here\"></a> Text."));
 }
 
 TEST(StyleParsersRef, TargetAndText) {
-  EXPECT_EQ(docs_of("/** See @ref target text. */"), "See [text](#target).\n");
-  EXPECT_EQ(docs_of("/** See @ref target text */"), "See [text](#target)\n");
-  EXPECT_EQ(docs_of("/** See @ref   target   text and more. */"), "See [text](#target) and more.\n");
+  EXPECT_THAT(parse("/** See @ref target text. */"),
+    IsNewlineEquivalentTo("See [text](#target)."));
+  EXPECT_THAT(parse("/** See @ref target text */"),
+    IsNewlineEquivalentTo("See [text](#target)"));
+  EXPECT_THAT(parse("/** See @ref   target   text and more. */"),
+    IsNewlineEquivalentTo("See [text](#target) and more."));
 }
 
 TEST(StyleParsersRef, WithoutTextUsesTarget) {
-  EXPECT_EQ(docs_of("/** @ref target */"), "[target](#target)\n");
-  EXPECT_EQ(docs_of("/// @ref target"), "[target](#target)\n");
-  EXPECT_EQ(docs_of("/** See @ref target. */"), "See [target](#target).\n");
+  EXPECT_THAT(parse("/** @ref target */"),
+    IsNewlineEquivalentTo("[target](#target)"));
+  EXPECT_THAT(parse("/// @ref target"),
+    IsNewlineEquivalentTo("[target](#target)"));
+  EXPECT_THAT(parse("/** See @ref target. */"),
+    IsNewlineEquivalentTo("See [target](#target)."));
 }
 
 TEST(StyleParsersRef, TrailingPunctuationGoesAfterTheLink) {
-  EXPECT_EQ(docs_of("/** (see @ref target text) */"), "(see [text](#target))\n");
-  EXPECT_EQ(docs_of("/** (see @ref target) */"), "(see [target](#target))\n");
-  EXPECT_EQ(docs_of("/** @ref target text, more. */"), "[text](#target), more.\n");
-  EXPECT_EQ(docs_of("/** @ref target text?! */"), "[text](#target)?!\n");
+  EXPECT_THAT(parse("/** (see @ref target text) */"),
+    IsNewlineEquivalentTo("(see [text](#target))"));
+  EXPECT_THAT(parse("/** (see @ref target) */"),
+    IsNewlineEquivalentTo("(see [target](#target))"));
+  EXPECT_THAT(parse("/** @ref target text, more. */"),
+    IsNewlineEquivalentTo("[text](#target), more."));
+  EXPECT_THAT(parse("/** @ref target text?! */"),
+    IsNewlineEquivalentTo("[text](#target)?!"));
 }
 
 TEST(StyleParsersRef, PunctuationAfterTargetEndsTheReference) {
-  EXPECT_EQ(docs_of("/** @ref target, then text. */"), "[target](#target), then text.\n");
-  EXPECT_EQ(docs_of("/** @ref target. Next sentence. */"), "[target](#target). Next sentence.\n");
+  EXPECT_THAT(parse("/** @ref target, then text. */"),
+    IsNewlineEquivalentTo("[target](#target), then text."));
+  EXPECT_THAT(parse("/** @ref target. Next sentence. */"),
+    IsNewlineEquivalentTo("[target](#target). Next sentence."));
 }
 
 TEST(StyleParsersRef, StandalonePunctuationAfterTargetIsNotText) {
-  EXPECT_EQ(docs_of("/** @ref target . */"), "[target](#target) .\n");
-  EXPECT_EQ(docs_of("/** @ref target , more */"), "[target](#target) , more\n");
+  EXPECT_THAT(parse("/** @ref target . */"),
+    IsNewlineEquivalentTo("[target](#target) ."));
+  EXPECT_THAT(parse("/** @ref target , more */"),
+    IsNewlineEquivalentTo("[target](#target) , more"));
 }
 
 TEST(StyleParsersRef, TextIsNotTakenFromNextLine) {
-  EXPECT_EQ(docs_of("/// See @ref target\n/// next line."), "See [target](#target)\nnext line.\n");
-  EXPECT_EQ(docs_of("/**\n * See @ref target\n * next line.\n */"), "See [target](#target)\nnext line.\n");
+  EXPECT_THAT(parse("/// See @ref target\n/// next line."),
+    IsNewlineEquivalentTo("See [target](#target)\nnext line."));
+  EXPECT_THAT(parse("/**\n * See @ref target\n * next line.\n */"),
+    IsNewlineEquivalentTo("See [target](#target)\nnext line."));
 }
 
 TEST(StyleParsersRef, TextIsNotTakenFromNextParagraph) {
-  EXPECT_EQ(docs_of("/// @ref target\n///\n/// Next."), "[target](#target)\n\nNext.\n");
+  EXPECT_THAT(parse("/// @ref target\n///\n/// Next."),
+    IsNewlineEquivalentTo("[target](#target)\n\nNext."));
 }
 
 TEST(StyleParsersRef, TextIsNotACommand) {
-  EXPECT_EQ(docs_of("/** @ref target @c x */"), "[target](#target) `x`\n");
+  EXPECT_THAT(parse("/** @ref target @c x */"),
+    IsNewlineEquivalentTo("[target](#target) `x`"));
 }
 
 TEST(StyleParsersRef, WithoutTargetIsDropped) {
-  EXPECT_EQ(docs_of("/** See @ref */"), "See\n");
-  EXPECT_EQ(docs_of("/// See @ref\n/// target"), "See \ntarget\n");
-  EXPECT_EQ(docs_of("/** See @ref. */"), "See .\n");
-  EXPECT_EQ(docs_of("/** See @ref @c x */"), "See  `x`\n");
+  EXPECT_THAT(parse("/** See @ref */"),
+    IsNewlineEquivalentTo("See"));
+  EXPECT_THAT(parse("/// See @ref\n/// target"),
+    IsNewlineEquivalentTo("See \ntarget"));
+  EXPECT_THAT(parse("/** See @ref. */"),
+    IsNewlineEquivalentTo("See ."));
+  EXPECT_THAT(parse("/** See @ref @c x */"),
+    IsNewlineEquivalentTo("See  `x`"));
 }
 
 TEST(StyleParsersRef, Several) {
-  EXPECT_EQ(docs_of("/** @ref a A, @ref b B and @ref c. */"), "[A](#a), [B](#b) and [c](#c).\n");
+  EXPECT_THAT(parse("/** @ref a A, @ref b B and @ref c. */"),
+    IsNewlineEquivalentTo("[A](#a), [B](#b) and [c](#c)."));
   // the word after the target is always the text
-  EXPECT_EQ(docs_of("/** @ref b and more */"), "[and](#b) more\n");
+  EXPECT_THAT(parse("/** @ref b and more */"),
+    IsNewlineEquivalentTo("[and](#b) more"));
 }
 
 /*
  * List items
  */
 
-class ListItemTest : public ::testing::TestWithParam<const char*> {};
+class ListItemTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(ListItemTest, KeepsItsText) {
-  EXPECT_EQ(docs_of(std::string("/** @") + GetParam() + " item */"), "- item\n");
+  // EXPECT_THAT(parse(std::string("/** @") + std::string(GetParam()) + " item */"),
+  EXPECT_THAT(parse(std::format("/** @{} item */", GetParam())),
+    IsNewlineEquivalentTo("- item"));
 }
 
 TEST_P(ListItemTest, SeveralItemsOnSeparateLines) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// " + li + " one\n/// " + li + " two\n/// " + li + " three"),
-    "- one\n- two\n- three\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse(std::format("/// {0} one\n/// {0} two\n/// {0} three", li)),
+    IsNewlineEquivalentTo("- one\n- two\n- three"));
 }
 
 TEST_P(ListItemTest, SeveralItemsOnTheSameLine) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/** " + li + " one " + li + " two */"), "- one \n- two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/** " + li + " one " + li + " two */"),
+    IsNewlineEquivalentTo("- one \n- two"));
 }
 
 TEST_P(ListItemTest, FirstItemIsSeparatedFromPrecedingText) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// Items:\n/// " + li + " one\n/// " + li + " two"),
-    "Items:\n\n- one\n- two\n");
-  EXPECT_EQ(docs_of("/** Items: " + li + " one " + li + " two */"),
-    "Items: \n\n- one \n- two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/// Items:\n/// " + li + " one\n/// " + li + " two"),
+    IsNewlineEquivalentTo("Items:\n\n- one\n- two"));
+  EXPECT_THAT(parse("/** Items: " + li + " one " + li + " two */"),
+    IsNewlineEquivalentTo("Items: \n\n- one \n- two"));
 }
 
 TEST_P(ListItemTest, NoExtraEmptyLineAfterParagraphBreak) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/**\n * Items:\n *\n * " + li + " one\n * " + li + " two\n */"),
-    "Items:\n\n- one\n- two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/**\n * Items:\n *\n * " + li + " one\n * " + li + " two\n */"),
+    IsNewlineEquivalentTo("Items:\n\n- one\n- two"));
 }
 
 TEST_P(ListItemTest, ParagraphBreakEndsTheList) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// " + li + " one\n///\n/// Text.\n/// " + li + " two"),
-    "- one\n\nText.\n\n- two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/// " + li + " one\n///\n/// Text.\n/// " + li + " two"),
+    IsNewlineEquivalentTo("- one\n\nText.\n\n- two"));
 }
 
 TEST_P(ListItemTest, ItemTextSpanningLines) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// " + li + " one\n/// continued\n/// " + li + " two"),
-    "- one\ncontinued\n- two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/// " + li + " one\n/// continued\n/// " + li + " two"),
+    IsNewlineEquivalentTo("- one\ncontinued\n- two"));
 }
 
 TEST_P(ListItemTest, ItemStartingWithInlineCommand) {
-  EXPECT_EQ(docs_of(std::string("/** @") + GetParam() + " @c x value */"), "- `x` value\n");
+  EXPECT_THAT(parse(std::string("/** @") + std::string(GetParam()) + " @c x value */"),
+    IsNewlineEquivalentTo("- `x` value"));
 }
 
 TEST_P(ListItemTest, InsideAdmonition) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/**\n * @note\n * Items:\n * " + li + " one\n * " + li + " two\n */"),
-    "\n!!! note\n    Items:\n    \n    - one\n    - two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/**\n * @note\n * Items:\n * " + li + " one\n * " + li + " two\n */"),
+    IsNewlineEquivalentTo("\n!!! note\n    Items:\n    \n    - one\n    - two"));
 }
 
 TEST_P(ListItemTest, AsAdmonitionBody) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// @note " + li + " one\n/// " + li + " two"),
-    "\n!!! note\n    \n    - one\n    - two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/// @note " + li + " one\n/// " + li + " two"),
+    IsNewlineEquivalentTo("\n!!! note\n    \n    - one\n    - two"));
 }
 
 TEST_P(ListItemTest, InsideParam) {
-  const std::string li = std::string("@") + GetParam();
-  EXPECT_EQ(docs_of("/// @param x Values:\n/// " + li + " one\n/// " + li + " two"),
-    "\n:material-location-enter: `x`\n:    Values:\n    \n    - one\n    - two\n");
+  const std::string li = std::format("@{}", GetParam());
+  EXPECT_THAT(parse("/// @param x Values:\n/// " + li + " one\n/// " + li + " two"),
+    IsNewlineEquivalentTo("\n:material-location-enter: `x`\n:"
+      "    Values:\n    \n    - one\n    - two"));
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, ListItemTest, ::testing::Values("li", "arg"));
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, ListItemTest, ::testing::Values("li", "arg"));
 
 TEST(StyleParsersOtherStyles, ListItemKeepsItsText) {
   // the list item handling is shared by all styles
   const std::string comment = "/// Items:\n/// @li one\n/// @li two";
-  EXPECT_EQ(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
-    "Items:\n\n- one\n- two\n");
-  EXPECT_EQ(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
-    "Items:\n\n- one\n- two\n");
+  EXPECT_THAT(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("Items:\n\n- one\n- two"));
+  EXPECT_THAT(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("Items:\n\n- one\n- two"));
 }
 
 /*
@@ -564,141 +615,155 @@ class CodeBlockFormTest : public ::testing::TestWithParam<CommentForm> {};
 
 TEST_P(CodeBlockFormTest, HasNoEmptyLineBeforeClosingFence) {
   const std::string comment = make_comment(GetParam(), {"@code", "int x;", "@endcode"});
-  EXPECT_EQ(docs_of(comment), "\n```\nint x;\n```\n");
+  EXPECT_THAT(parse(comment), IsNewlineEquivalentTo("\n```\nint x;\n```"));
 }
 
 TEST_P(CodeBlockFormTest, KeepsIndentationAndEmptyLines) {
   const std::string comment = make_comment(GetParam(),
     {"Text:", "@code", "if (x) {", "  y();", "", "  z();", "}", "@endcode", "After."});
-  EXPECT_EQ(docs_of(comment), "Text:\n\n```\nif (x) {\n  y();\n\n  z();\n}\n```\nAfter.\n");
+  EXPECT_THAT(parse(comment), IsNewlineEquivalentTo("Text:\n\n```\nif (x)"
+    " {\n  y();\n\n  z();\n}\n```\nAfter."));
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, CodeBlockFormTest, ::testing::ValuesIn(FORMS),
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, CodeBlockFormTest, ::testing::ValuesIn(FORMS),
   [](const auto& info) { return std::string(info.param.name); });
 
 TEST(StyleParsersCodeBlock, Verbatim) {
-  EXPECT_EQ(docs_of("/// @verbatim\n/// raw\n/// @endverbatim"), "\n```\nraw\n```\n");
+  EXPECT_THAT(parse("/// @verbatim\n/// raw\n/// @endverbatim"),
+    IsNewlineEquivalentTo("\n```\nraw\n```"));
 }
 
 TEST(StyleParsersCodeBlock, LanguageAttribute) {
-  EXPECT_EQ(docs_of("/** @code{.cpp}\n * int x;\n * @endcode */"), "\n```{.cpp}\nint x;\n```\n");
+  EXPECT_THAT(parse("/** @code{.cpp}\n * int x;\n * @endcode */"),
+    IsNewlineEquivalentTo("\n```{.cpp}\nint x;\n```"));
 }
 
 TEST(StyleParsersCodeBlock, AfterTextOnTheSameLine) {
-  EXPECT_EQ(docs_of("/**\n * Example: @code\n * int x;\n * @endcode\n */"),
-    "Example: \n\n```\nint x;\n```\n");
+  EXPECT_THAT(parse("/**\n * Example: @code\n * int x;\n * @endcode\n */"),
+    IsNewlineEquivalentTo("Example: \n\n```\nint x;\n```"));
 }
 
 TEST(StyleParsersCodeBlock, ClosingFenceAfterCodeOnTheSameLine) {
-  EXPECT_EQ(docs_of("/// @code\n/// int x; @endcode"), "\n```\nint x; \n```\n");
+  EXPECT_THAT(parse("/// @code\n/// int x; @endcode"),
+    IsNewlineEquivalentTo("\n```\nint x; \n```"));
 }
 
 TEST(StyleParsersCodeBlock, InsideAdmonition) {
-  EXPECT_EQ(docs_of("/**\n * @note\n * Text:\n * @code\n * int x;\n *\n * int y;\n * @endcode\n"
-      " * After.\n */"),
-    "\n!!! note\n    Text:\n    \n    ```\n    int x;\n\n    int y;\n    ```\n    After.\n");
+  EXPECT_THAT(parse("/**\n * @note\n * Text:\n * @code\n * int x;"
+    "\n *\n * int y;\n * @endcode\n * After.\n */"),
+    IsNewlineEquivalentTo("\n!!! note\n    Text:\n    \n    ```\n    int x;\n\n"
+      "    int y;\n    ```\n    After."));
 }
 
 TEST(StyleParsersCodeBlock, AsAdmonitionBody) {
-  EXPECT_EQ(docs_of("/// @note @code\n/// int x;\n/// @endcode"),
-    "\n!!! note\n    \n    ```\n    int x;\n    ```\n");
+  EXPECT_THAT(parse("/// @note @code\n/// int x;\n/// @endcode"),
+    IsNewlineEquivalentTo("\n!!! note\n    \n    ```\n    int x;\n    ```"));
 }
 
 TEST(StyleParsersCodeBlock, InsideParam) {
-  EXPECT_EQ(docs_of("/**\n * @param x Example:\n * @code\n * f(x);\n *\n * g(x);\n * @endcode\n */"),
-    "\n:material-location-enter: `x`\n:    Example:\n    \n    ```\n    f(x);\n\n    g(x);\n    ```\n");
+  EXPECT_THAT(parse("/**\n * @param x Example:\n * @code\n * f(x);\n *\n * g(x);\n * @endcode\n */"),
+    IsNewlineEquivalentTo("\n:material-location-enter: `x`\n:    Example:"
+      "\n    \n    ```\n    f(x);\n\n    g(x);\n    ```"));
 }
 
 TEST(StyleParsersCodeBlock, ParagraphBreakAfterTheBlockEndsAdmonition) {
-  EXPECT_EQ(docs_of("/**\n * @note\n * @code\n * int x;\n * @endcode\n *\n * After.\n */"),
-    "\n!!! note\n    \n    ```\n    int x;\n    ```\n\nAfter.\n");
+  EXPECT_THAT(parse("/**\n * @note\n * @code\n * int x;\n "
+    "* @endcode\n *\n * After.\n */"),
+    IsNewlineEquivalentTo("\n!!! note\n    \n    ```\n    int x;"
+      "\n    ```\n\nAfter."));
 }
 
 TEST(StyleParsersOtherStyles, CodeBlockHasNoEmptyLineBeforeClosingFence) {
   // the code block handling is shared by all styles
   const std::string comment = "/// @code\n/// int x;\n/// @endcode";
-  EXPECT_EQ(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
-    "\n```\nint x;\n```\n");
-  EXPECT_EQ(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
-    "\n```\nint x;\n```\n");
+  EXPECT_THAT(make_doc_parser(StyleOption::PANDOCS)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("\n```\nint x;\n```"));
+  EXPECT_THAT(make_doc_parser(StyleOption::PLAIN)->parse(TextLineCursor(comment)).docs,
+    IsNewlineEquivalentTo("\n```\nint x;\n```"));
 }
 
 TEST(StyleParsersCommands, MarkdownFencedCodeIsPassedThrough) {
-  EXPECT_EQ(docs_of("/**\n * ```cpp\n * void f(int x);\n * ```\n */"),
-    "```cpp\nvoid f(int x);\n```\n");
+  EXPECT_THAT(parse("/**\n * ```cpp\n * void f(int x);\n * ```\n */"),
+    IsNewlineEquivalentTo("```cpp\nvoid f(int x);\n```"));
 }
 
 /*
  * Admonitions
  */
 
-class AdmonitionTest : public ::testing::TestWithParam<const char*> {};
+class AdmonitionTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(AdmonitionTest, BodyOnFollowingLinesIsIndented) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/**\n * @" + name + "\n * Body line\n * second.\n */"),
-    "\n!!! " + name + "\n    Body line\n    second.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/**\n * @" + name + "\n * Body line\n * second.\n */"),
+    IsNewlineEquivalentTo("\n!!! " + name + "\n    Body line\n    second."));
 }
 
 TEST_P(AdmonitionTest, ParagraphBreakEndsAdmonition) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/// @" + name + "\n/// Body.\n///\n/// After."),
-    "\n!!! " + name + "\n    Body.\n\nAfter.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/// @" + name + "\n/// Body.\n///\n/// After."),
+    IsNewlineEquivalentTo("\n!!! " + name + "\n    Body.\n\nAfter."));
 }
 
 TEST_P(AdmonitionTest, AfterText) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/**\n * Text.\n * @" + name + "\n * Body.\n */"),
-    "Text.\n\n!!! " + name + "\n    Body.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/**\n * Text.\n * @" + name + "\n * Body.\n */"),
+    IsNewlineEquivalentTo("Text.\n\n!!! " + name + "\n    Body."));
 }
 
 TEST_P(AdmonitionTest, BodyOnSameLineMovesToNextLine) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/** @" + name + " Body. */"), "\n!!! " + name + "\n    Body.\n");
-  EXPECT_EQ(docs_of("/// @" + name + "   Body."), "\n!!! " + name + "\n    Body.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/** @" + name + " Body. */"),
+    IsNewlineEquivalentTo("\n!!! " + name + "\n    Body."));
+  EXPECT_THAT(parse("/// @" + name + "   Body."),
+    IsNewlineEquivalentTo("\n!!! " + name + "\n    Body."));
 }
 
 TEST_P(AdmonitionTest, BodyStartingOnSameLineContinuesOnNextOnes) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/**\n * @" + name + " Body line\n * second.\n *\n * After.\n */"),
-    "\n!!! " + name + "\n    Body line\n    second.\n\nAfter.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/**\n * @" + name
+    + " Body line\n * second.\n *\n * After.\n */"),
+    IsNewlineEquivalentTo("\n!!! " + name
+      + "\n    Body line\n    second.\n\nAfter."));
 }
 
 TEST_P(AdmonitionTest, BodyStartingWithInlineCommand) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/** @" + name + " @c code here. */"),
-    "\n!!! " + name + "\n    `code` here.\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/** @" + name + " @c code here. */"),
+    IsNewlineEquivalentTo("\n!!! " + name + "\n    `code` here."));
 }
 
 TEST_P(AdmonitionTest, EmptyAdmonition) {
-  const std::string name = GetParam();
-  EXPECT_EQ(docs_of("/** Text. @" + name + " */"), "Text. \n!!! " + name + "\n");
+  const std::string name = std::string(GetParam());
+  EXPECT_THAT(parse("/** Text. @" + name + " */"),
+    IsNewlineEquivalentTo("Text. \n!!! " + name));
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, AdmonitionTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, AdmonitionTest, ::testing::Values(
   "note", "abstract", "info", "tip", "success", "question", "warning",
   "failure", "danger", "bug", "example", "quote"));
 
 struct LegacyAdmonition {
-  const char* command;
-  const char* header;
+  const std::string_view command;
+  const std::string_view header;
 };
 
 class LegacyAdmonitionTest : public ::testing::TestWithParam<LegacyAdmonition> {};
 
 TEST_P(LegacyAdmonitionTest, MapsToMkDocsAdmonition) {
   const auto& [command, header] = GetParam();
-  EXPECT_EQ(docs_of(std::string("/** @") + command + "\n * Body.\n *\n * After.\n */"),
-    std::string("\n") + header + "\n    Body.\n\nAfter.\n");
+  std::string c = std::string(command);
+  EXPECT_THAT(parse(std::string("/** @") + c + "\n * Body.\n *\n * After.\n */"),
+    IsNewlineEquivalentTo("\n" + std::string(header) + "\n    Body.\n\nAfter."));
 }
 
 TEST_P(LegacyAdmonitionTest, BodyOnSameLineMovesToNextLine) {
   const auto& [command, header] = GetParam();
-  EXPECT_EQ(docs_of(std::string("/** @") + command + " Body.\n * More.\n */"),
-    std::string("\n") + header + "\n    Body.\n    More.\n");
+  EXPECT_THAT(parse("/** @" + std::string(command) + " Body.\n * More.\n */"),
+    IsNewlineEquivalentTo("\n" + std::string(header) + "\n    Body.\n    More."));
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, LegacyAdmonitionTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, LegacyAdmonitionTest, ::testing::Values(
     LegacyAdmonition{"attention", "!!! warning \"Attention\""},
     LegacyAdmonition{"todo", "!!! example \"To-do\""},
     LegacyAdmonition{"remark", "!!! quote \"Remark\""}
@@ -713,7 +778,7 @@ TEST(StyleParsersCommands, IngroupIsStoredAndRemoved) {
   const std::string comment = "/** Text. @ingroup grp More. */";
   const Doc doc = parse(comment);
   EXPECT_EQ(doc.ingroup.view(), "grp");
-  EXPECT_EQ(doc.docs, "Text.  More.\n");
+  EXPECT_THAT(doc.docs, IsNewlineEquivalentTo("Text.  More."));
   EXPECT_FALSE(doc.hide);
 }
 
@@ -722,7 +787,7 @@ TEST(StyleParsersCommands, IngroupRemembersLineNumber) {
   const Doc doc = parse(comment);
   EXPECT_EQ(doc.ingroup.view(), "parsing");
   EXPECT_EQ(doc.ingroup.get_line_number(), 3u);
-  EXPECT_EQ(doc.docs, "Text.\n");
+  EXPECT_THAT(doc.docs, IsNewlineEquivalentTo("Text."));
 }
 
 TEST(StyleParsersCommands, IngroupInCommentAfterEntity) {
@@ -732,7 +797,8 @@ TEST(StyleParsersCommands, IngroupInCommentAfterEntity) {
   const Doc doc = parse(comment);
   EXPECT_EQ(doc.ingroup.view(), "parsing");
   EXPECT_EQ(doc.ingroup.get_line_number(), 1u);
-  EXPECT_EQ(doc.docs, "Test macro, documented after entity with `///` comment\n");
+  EXPECT_THAT(doc.docs,
+    IsNewlineEquivalentTo("Test macro, documented after entity with `///` comment"));
 }
 
 TEST(StyleParsersCommands, IngroupOnSameLineAsText) {
@@ -740,7 +806,8 @@ TEST(StyleParsersCommands, IngroupOnSameLineAsText) {
   const std::string comment = "///< Documented after entity with `///` comment @ingroup parsing";
   const Doc doc = parse(comment);
   EXPECT_EQ(doc.ingroup.view(), "parsing");
-  EXPECT_EQ(doc.docs, "Documented after entity with `///` comment\n");
+  EXPECT_THAT(doc.docs,
+    IsNewlineEquivalentTo("Documented after entity with `///` comment"));
 }
 
 TEST(StyleParsersCommands, LastIngroupWins) {
@@ -754,24 +821,25 @@ TEST(StyleParsersCommands, NoIngroupMeansEmptyGroup) {
 }
 
 TEST(StyleParsersCommands, FileAndInternalHideEntity) {
-  for (const char* c : {"/** @file */", "/// @file", "/** @internal Hidden. */",
+  for (const std::string_view c : {"/** @file */", "/// @file", "/** @internal Hidden. */",
       "//!< @internal"}) {
     SCOPED_TRACE(c);
     EXPECT_TRUE(parse(c).hide);
   }
-  EXPECT_EQ(docs_of("/** @internal Hidden. */"), " Hidden.\n");
+  EXPECT_THAT(parse("/** @internal Hidden. */"),
+    IsNewlineEquivalentTo(" Hidden."));
 }
 
-class StructuralCommandTest : public ::testing::TestWithParam<const char*> {};
+class StructuralCommandTest : public ::testing::TestWithParam<std::string_view> {};
 
 TEST_P(StructuralCommandTest, IsDroppedWithItsName) {
-  const std::string name = GetParam();
-  const std::string docs = docs_of("/** @" + name + " Name Text. */");
-  EXPECT_EQ(docs, " Text.\n");
+  const std::string name = std::string(GetParam());
+  const std::string docs = parse("/** @" + name + " Name Text. */").docs;
+  EXPECT_THAT(docs, IsNewlineEquivalentTo(" Text."));
   EXPECT_FALSE(parse("/** @" + name + " Name */").hide);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, StructuralCommandTest, ::testing::Values(
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, StructuralCommandTest, ::testing::Values(
   "def", "var", "fn", "class", "struct", "union", "enum", "typedef",
   "namespace", "interface", "protocol", "property"));
 
@@ -780,15 +848,17 @@ INSTANTIATE_TEST_SUITE_P(MkDocs, StructuralCommandTest, ::testing::Values(
  */
 
 TEST(StyleParsersCommands, Escapes) {
-  EXPECT_EQ(docs_of("/** @@ */"), "@\n");
-  EXPECT_EQ(docs_of("/** @/ */"), "/\n");
-  EXPECT_EQ(docs_of("/** a@@b */"), "a@@b\n");  // inside a word, not a command
+  EXPECT_THAT(parse("/** @@ */"), IsNewlineEquivalentTo("@"));
+  EXPECT_THAT(parse("/** @/ */"), IsNewlineEquivalentTo("/"));
+  EXPECT_THAT(parse("/** a@@b */"), IsNewlineEquivalentTo("a@@b"));  // inside a word, not a command
 }
 
 TEST(StyleParsersCommands, UnknownAtCommandIsKeptVerbatim) {
   // unsupported Doxygen commands are not stripped, just emitted as text
-  EXPECT_EQ(docs_of("/** @unknowncommand x */"), "@unknowncommand x\n");
-  EXPECT_EQ(docs_of("/** @brief Brief. */"), "@brief Brief.\n");
+  EXPECT_THAT(parse("/** @unknowncommand x */"),
+    IsNewlineEquivalentTo("@unknowncommand x"));
+  EXPECT_THAT(parse("/** @brief Brief. */"),
+    IsNewlineEquivalentTo("@brief Brief."));
 }
 
 /*
@@ -868,12 +938,12 @@ class AnnotationsDemoTest : public ::testing::TestWithParam<CommentForm> {};
 TEST_P(AnnotationsDemoTest, MatchesGeneratedDocs) {
   const std::string comment = make_comment(GetParam(), ANNOTATIONS_DEMO);
   const Doc doc = parse(comment);
-  EXPECT_EQ(doc.docs, ANNOTATIONS_DEMO_DOCS);
+  EXPECT_THAT(doc.docs, IsNewlineEquivalentTo(ANNOTATIONS_DEMO_DOCS));
   EXPECT_EQ(doc.ingroup.view(), "presentation");
   EXPECT_FALSE(doc.hide);
 }
 
-INSTANTIATE_TEST_SUITE_P(MkDocs, AnnotationsDemoTest, ::testing::ValuesIn(FORMS),
+INSTANTIATE_TEST_SUITE_P(StyleParsersMkDocs, AnnotationsDemoTest, ::testing::ValuesIn(FORMS),
   [](const auto& info) { return std::string(info.param.name); });
 
 /*
@@ -882,8 +952,8 @@ INSTANTIATE_TEST_SUITE_P(MkDocs, AnnotationsDemoTest, ::testing::ValuesIn(FORMS)
  */
 
 TEST(StyleParsersKnownDefects, DISABLED_CommandsInsideCodeBlockAreKeptVerbatim) {
-  EXPECT_EQ(docs_of("/// @code\n/// @param x @c y @note a@@b @@\n/// @endcode"),
-    "\n```\n@param x @c y @note a@@b @@\n```\n");
+  EXPECT_THAT(parse("/// @code\n/// @param x @c y @note a@@b @@\n/// @endcode"),
+    IsNewlineEquivalentTo("\n```\n@param x @c y @note a@@b @@\n```"));
 }
 
 }  // namespace

@@ -68,7 +68,7 @@ cmake --preset conan-debug -S .
 cmake --build --preset conan-debug -j$(nproc)
 ```
 
-Dowydown is finally compiled in `build/Debug` and you can invoke it as
+Doxydown is finally compiled in `build/Debug` and you can invoke it as
 
 ```shell
 build/Debug/doxydown --help

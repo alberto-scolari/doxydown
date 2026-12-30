@@ -15,6 +15,7 @@
 #include <doxydown/entities/VariableEntity.hpp>
 #include <doxydown/generation/DocRenderer.hpp>
 
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <regex>
@@ -23,7 +24,7 @@
 #include <string_view>
 
 struct MkdDocRender {
-  sink_t& sink;
+  std::reference_wrapper<sink_t> sink;
   std::string buffer = "";
 
   auto get_line(std::string_view s) {
@@ -33,7 +34,7 @@ struct MkdDocRender {
   }
 
   template<entity U> void print_link_section(const FwdRef<U>& e, std::string_view section) {
-    sink.println(":{}: [{}]({}/index.md)\n:   {}\n", section, get_title(e),
+    sink.get().println(":{}: [{}]({}/index.md)\n:   {}\n", section, get_title(e),
       sanitized(e->get_name()), liner(brief(e)));
   }
 
@@ -46,11 +47,11 @@ struct MkdDocRender {
   }
 
   void print_coverage(std::string_view dir) {
-    sink.println(":material-chart-pie: [Code Coverage]({}/index.md)\n:    \n", dir);
+    sink.get().println(":material-chart-pie: [Code Coverage]({}/index.md)\n:    \n", dir);
   }
 
   void print(const FwdRef<EnumEntity>& e) {
-    sink.println("`{}`\n:   {}\n", e->get_decl(), e->get_docs());
+    sink.get().println("`{}`\n:   {}\n", e->get_decl(), e->get_docs());
   }
 
   static constexpr std::string_view NEWLINE_INDENT{"\n    "};
@@ -59,9 +60,9 @@ struct MkdDocRender {
     static const std::regex start("\\n", REGEX_FLAGS);
     // std::regex_replace requires exactly a string
     static const std::string NI{NEWLINE_INDENT};
-    sink.print("    ");
-    std::regex_replace(sink.iter(), s.cbegin(), s.cend(), start, NI);
-    sink.println();
+    sink.get().print("    ");
+    std::regex_replace(sink.get().iter(), s.cbegin(), s.cend(), start, NI);
+    sink.get().println();
   }
 
   static constexpr std::string_view INDENT{NEWLINE_INDENT.substr(1)};
@@ -70,11 +71,11 @@ struct MkdDocRender {
     static const std::regex start("\\n", REGEX_FLAGS);
     // std::regex_replace requires exactly a string
     static const std::string NI{NEWLINE_INDENT};
-    sink.print("!!! {1} \"{2}\"\n{0}\n{0}",
+    sink.get().print("!!! {1} \"{2}\"\n{0}\n{0}",
       INDENT, name, html_escaped(get_line(e->get_decl())));
     std::string_view docs = e->get_docs();
-    std::regex_replace(sink.iter(), docs.cbegin(), docs.cend(), start, NI);
-    sink.println("\n{}\n", INDENT);
+    std::regex_replace(sink.get().iter(), docs.cbegin(), docs.cend(), start, NI);
+    sink.get().println("\n{}\n", INDENT);
   }
 
   void print_detail(const FwdRef<TypedefEntity>& e) {
@@ -103,10 +104,10 @@ struct MkdDocRender {
 };
 
 struct PandocRender {
-  sink_t& sink;
+  std::reference_wrapper<sink_t> sink;
 
   template<entity U> void print_link_section(const FwdRef<U>& e) {
-    sink.println("[{}]({}/index.md)\n:   {}", get_title(e),
+    sink.get().println("[{}]({}/index.md)\n:   {}", get_title(e),
       sanitized(e->get_name()), liner(brief(e)));
   }
 
@@ -119,17 +120,17 @@ struct PandocRender {
   }
 
   void print_coverage(std::string_view dir) {
-    sink.println("[Code Coverage]({}/index.md)\n:    \n", dir);
+    sink.get().println("[Code Coverage]({}/index.md)\n:    \n", dir);
   }
 
   void print(const FwdRef<EnumEntity>& e) {
-    sink.println("`{}`\n:   {}\n", e->get_decl(), e->get_docs());
+    sink.get().println("`{}`\n:   {}\n", e->get_decl(), e->get_docs());
   }
 
   static constexpr std::string_view INDENT = "> ";
   static constexpr std::string_view PAR_DEL = ":::";
   template<entity U> void print_detail(const FwdRef<U>& e, std::string_view name) {
-    sink.println("{0} {2}\n**`{3}`**\n{1}\n{1}{4}\n{1}\n{0}\n",
+    sink.get().println("{0} {2}\n**`{3}`**\n{1}\n{1}{4}\n{1}\n{0}\n",
       PAR_DEL, INDENT, name, liner(e->get_decl()), e->get_docs());
   }
 
@@ -159,24 +160,24 @@ struct PandocRender {
 };
 
 struct PlainRender {
-  sink_t& sink;
+  std::reference_wrapper<sink_t> sink;
 
   void print(const FwdRef<GroupEntity>& e) {
-    sink.println("  - [{}]({}/index.md)\n    {}\n", get_title(e),
+    sink.get().println("  - [{}]({}/index.md)\n    {}\n", get_title(e),
       sanitized(e->get_name()), liner(brief(e)));
   }
 
   void print(const FwdRef<NamespaceEntity>& e) {
-    sink.println("  - [{}]({}/index.md)\n    {}\n", e->get_name(),
+    sink.get().println("  - [{}]({}/index.md)\n    {}\n", e->get_name(),
       sanitized(e->get_name()), liner(brief(e)));
   }
 
   void print_coverage(std::string_view dir) {
-    sink.println("  - [Code Coverage]({}/index.md)\n    \n", dir);
+    sink.get().println("  - [Code Coverage]({}/index.md)\n    \n", dir);
   }
 
   void print(const FwdRef<EnumEntity>& e) {
-    sink.println("  - `{}`\n    {}\n", e->get_decl(), e->get_docs());
+    sink.get().println("  - `{}`\n    {}\n", e->get_decl(), e->get_docs());
   }
 
   static constexpr std::string_view NEWLINE_INDENT{"\n> "};
@@ -186,10 +187,10 @@ struct PlainRender {
     static const std::regex start("\\n", REGEX_FLAGS);
     // std::regex_replace requires exactly a string
     static const std::string NI{NEWLINE_INDENT};
-    sink.println("{0}**`{1}`**\n{0}\n{0}", INDENT, liner(e->get_decl()));
+    sink.get().println("{0}**`{1}`**\n{0}\n{0}", INDENT, liner(e->get_decl()));
     std::string_view docs = e->get_docs();
-    std::regex_replace(sink.iter(), docs.cbegin(), docs.cend(), start, NI);
-    sink.println("\n{0}\n", INDENT);
+    std::regex_replace(sink.get().iter(), docs.cbegin(), docs.cend(), start, NI);
+    sink.get().println("\n{0}\n", INDENT);
   }
 
   void print_detail(const FwdRef<TypedefEntity>& e) {
@@ -253,16 +254,16 @@ public:
 
   template<bool FIRST_ONLY, entity E>
     void print_html_details(const std::span<const FwdRef<E>>& vec, std::string_view caption) {
-    sink.println("## {} Details\n", caption);
+    sink.get().println("## {} Details\n", caption);
     std::string_view prev = "";
     for (const auto& e: vec) {
       std::string_view name = e->get_name();
       if constexpr (FIRST_ONLY) {
         if (name != prev) {
-          sink.println("### {}<a name=\"{}\"></a>\n", name, sanitized(name));
+          sink.get().println("### {}<a name=\"{}\"></a>\n", name, sanitized(name));
         }
       } else {
-        sink.println("### {}<a name=\"{}\"></a>\n", name, sanitized(name));
+        sink.get().println("### {}<a name=\"{}\"></a>\n", name, sanitized(name));
       }
       printer.print_detail(e);
       prev = name;
@@ -294,7 +295,7 @@ public:
   }
 
 private:
-  sink_t& sink;
+  std::reference_wrapper<sink_t> sink;
   Printer printer;
 };
 

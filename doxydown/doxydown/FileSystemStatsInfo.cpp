@@ -41,12 +41,17 @@ void FileSystemStatsInfo::add_file(const std::filesystem::path& path, FwdRef<Fil
   }
 
   fs::path normalized = path.lexically_normal();
+  if (normalized.has_root_path()) {
+    // the hierarchy is rooted at DEF_ROOT_PATH: paths must be relative to it
+    throw std::runtime_error(std::format(
+      "file path '{}' must be relative to the working directory", normalized));
+  }
   auto [_, newly_created] = files_map.try_emplace(file->get_path().native(), file);
   if (not newly_created) {
     throw std::runtime_error(std::format("file '{}' was already added", normalized));
   }
 
-  auto get_or_create_path = [&](fs::path&& path) {
+  auto get_or_create_path = [&](const fs::path& path) {
     auto it = dir_info_map.find(path);
     if (it == dir_info_map.end()) {
       auto [pit, _] = dir_info_map.try_emplace(path);
@@ -57,8 +62,7 @@ void FileSystemStatsInfo::add_file(const std::filesystem::path& path, FwdRef<Fil
 
   fs::path parent = normalized.parent_path();
   const bool no_parent = parent.empty();
-  auto it = get_or_create_path(not no_parent ?
-    std::move(parent) : fs::path{DEF_ROOT_PATH});
+  auto it = get_or_create_path(not no_parent ? parent : DEF_ROOT_PATH);
   it->second.files.insert(file);
   if (no_parent) {
     return;
@@ -66,13 +70,13 @@ void FileSystemStatsInfo::add_file(const std::filesystem::path& path, FwdRef<Fil
 
   parent = parent.parent_path();
   while(not parent.empty()) {
-    auto pit = get_or_create_path(std::move(parent));
+    auto pit = get_or_create_path(parent);
     pit->second.subdirs.insert(it->first);
     it = pit;
     parent = parent.parent_path();
   }
 
-  auto pit = get_or_create_path(fs::path{DEF_ROOT_PATH});
+  auto pit = get_or_create_path(DEF_ROOT_PATH);
   pit->second.subdirs.insert(it->first);
 }
 
@@ -124,7 +128,8 @@ void FileSystemStatsInfo::remove_file(const std::filesystem::path& filepath) {
 
   fs::path parent = normalized.parent_path();
   bool is_root = parent.empty();
-  auto parent_it_opt = get_opt_path(parent);
+  // top-level files are stored in the root directory
+  auto parent_it_opt = get_opt_path(is_root ? DEF_ROOT_PATH : parent);
   if (parent_it_opt) {
     (*parent_it_opt)->second.files.erase(fe);
   }

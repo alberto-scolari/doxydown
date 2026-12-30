@@ -173,7 +173,7 @@ enum class MatchAction {
 
 struct ParserState {
   const FwdRef<FileEntity>& file;
-  EntityRegistry::EntityFileInserter& inserter;
+  EntityFileInserter& inserter;
 };
 
 
@@ -464,7 +464,7 @@ void CppParser::parse_entities(
   TSNode& root_node
 ) {
   FwdRef<RootEntity> root_ref = registry.get_root_ref();
-  EntityRegistry::EntityFileInserter inserter = registry.get_inserter(file_ref);
+  EntityFileInserter inserter(file_ref->get_path(), registry);
 
   TSNode node{root_node};
   push(root_ref, 0, ts_node_end_byte(node), false);

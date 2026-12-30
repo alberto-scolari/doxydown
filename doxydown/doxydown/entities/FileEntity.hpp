@@ -57,6 +57,20 @@ public:
 
   auto get_covered_lines() const noexcept { return this->covered_lines; }
 
+  /**
+   * Clears the coverage counts: covered lines and execution counts go back to
+   * zero, while excluded lines (-1) and the number of included lines, which
+   * come from parsing, are kept.
+   */
+  void reset_coverage() noexcept {
+    for (int& count: line_counts) {
+      if (count > 0) {
+        count = 0;
+      }
+    }
+    this->covered_lines = 0;
+  }
+
 private:
   std::string content;
   uint32_t num_lines;

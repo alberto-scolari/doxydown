@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -2049,6 +2050,10 @@ TEST_F(CppParserTest, DemoParsingNamespaceTree) {
   // docs/generated/ns1/{ns2a/ns3,ns2b}
   auto ns1 = namespaces(root())[0];
   auto children = namespaces(ns1);
+  std::sort(children.begin(), children.end(),
+    [](const FwdRef<NamespaceEntity>& a, const FwdRef<NamespaceEntity>& b) {
+      return a->get_full_name() < b->get_full_name();
+  });
   ASSERT_EQ(children.size(), 2u);
   EXPECT_EQ(children[0]->get_full_name(), "ns1::ns2a");
   EXPECT_EQ(children[1]->get_full_name(), "ns1::ns2b");

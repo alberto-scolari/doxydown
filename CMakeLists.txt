@@ -5,6 +5,8 @@ project(doxidown
 )
 cmake_policy(SET CMP0074 NEW) # use <PackageName>_ROOT to look for packages
 
+option(DOXYDOWN_BUILD_TESTS "Build the unit tests (requires GTest)" ON)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -57,8 +59,6 @@ configure_file(
   ${CMAKE_BINARY_DIR}/generated/doxydown/config/config.h
 )
 
-option(DOXYDOWN_BUILD_TESTS "Build the unit tests (requires GTest)" ON)
-
 # all sources except the entry point, shared between the executable and tests
 add_library(doxydown_core STATIC
   doxydown/doxydown/CppParser.cpp
@@ -104,8 +104,15 @@ if(DOXYDOWN_BUILD_TESTS)
   # unit tests live next to the sources they test, as <Source>.test.cpp
   add_executable(doxydown_tests
     "${PROJECT_SOURCE_DIR}/doxydown/doxydown/CppParser.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/Driver.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/DriverConfigParser.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/FileSystemStatsInfo.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/FileUtils.test.cpp"
     "${PROJECT_SOURCE_DIR}/doxydown/doxydown/TextLineCursor.test.cpp"
     "${PROJECT_SOURCE_DIR}/doxydown/doxydown/doc_parser/StyleParsers.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/entities/EntityRegistry.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/generation/DocRenderers.test.cpp"
+    "${PROJECT_SOURCE_DIR}/doxydown/doxydown/generation/Sanitize.test.cpp"
     "${PROJECT_SOURCE_DIR}/doxydown/doxydown/tests/IsNewlineEquivalentTo.cpp"
   )
   target_link_libraries(doxydown_tests

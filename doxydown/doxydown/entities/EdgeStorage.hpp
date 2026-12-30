@@ -15,14 +15,10 @@
 #include <vector>
 
 
-template<entity T>
-// requires (not std::same_as<T, RootEntity> and not std::same_as<T, GroupEntity>)
-class EdgeStorage {
+template<entity T> class EdgeStorage {
 public:
   using children_storage_t = std::unordered_set<FwdRef<T>>;
   using view_t = decltype(std::views::all(std::declval<const children_storage_t&>()));
-
-  static_assert(std::ranges::view<view_t>);
 
   void insert(const FwdRef<RootEntity>&, const FwdRef<T>& child) {
     root_edges.insert(child);
@@ -204,7 +200,6 @@ public:
   }
 };
 
-
 template<entity T> class CountEdgeStorage: protected EdgeStorage<T> {
 public:
 
@@ -252,7 +247,6 @@ public:
     while(not leaves.empty()) {
       const FwdRef<T> e = leaves.front();
       leaves.pop();
-
       // remove leaves
       if (auto it = subgraph.get_edges().find(e); it != subgraph.get_edges().cend()) {
         roots_deleter(it->second, this->edges.at(e));

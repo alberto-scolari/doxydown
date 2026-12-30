@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConceptEntity.hpp"
+#include "EdgeSeqStorage.hpp"
 #include "EdgeStorage.hpp"
 #include "Entities.hpp"
 #include "EnumEntity.hpp"
@@ -21,10 +22,8 @@
 
 #include <filesystem>
 #include <format>
-#include <iterator>
 #include <list>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -35,87 +34,19 @@
 
 class EntityFileInserter;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-template<entity T> class entities_storage {
-public:
-  using value_t = FwdRef<T>;
-  using storage_t = std::list<std::vector<value_t>>;
-  using sequence_ref = storage_t::reference;
-  using sequence_iter = storage_t::iterator;
-  using const_view_t = std::remove_cvref_t<decltype(std::declval<const storage_t&>() | std::views::join)>;
-
-  // initialize empty
-  constexpr entities_storage() = default;
-
-  sequence_iter back_iter() {
-    if (data.empty()) {
-      _push_back_sequence();
-    }
-    return _back_iter();
-  }
-
-  sequence_iter back_new_iter() {
-    if (data.empty() or not data.back().empty()) {
-      _push_back_sequence();
-    }
-    return _back_iter();
-  }
-
-  const_view_t get_view() const {
-    return data | std::views::join;
-  }
-
-  void erase_sequence(sequence_iter& it) {
-    data.erase(it);
-  }
-
-  static inline const_view_t get_empty_view() {
-    return EMPTY | std::views::join;
-  }
-
-  void clear() { data.clear(); }
-
-private:
-  inline static const storage_t EMPTY;
-
-  void _push_back_sequence() {
-    data.push_back(std::vector<value_t>());
-  }
-
-  sequence_iter _back_iter() {
-    return std::prev(data.end());
-  }
-
-  storage_t data;
-};
-
-
 template <template <typename> typename T> struct entity_content {
   T<TypeEntity> types;
   T<FunctionEntity> functions;
   T<VariableEntity> variables;
   T<EnumEntity> enums;
-  // T<NamespaceEntity> namespaces;
   T<TypedefEntity> typedefs;
   T<ConceptEntity> concepts;
   T<OperatorEntity> operators;
   T<MacroEntity> macros;
 
-  template<entity U> auto& get_for() {
+  template<typename U>
+    requires (entity<U> and not std::same_as<U, NamespaceEntity>)
+    auto& get_for() {
     if constexpr (std::same_as<U, TypeEntity>) {
       return types;
     } else if constexpr (std::same_as<U, FunctionEntity>) {
@@ -124,21 +55,21 @@ template <template <typename> typename T> struct entity_content {
       return variables;
     } else if constexpr (std::same_as<U, EnumEntity>) {
       return enums;
-    } /*else if constexpr (std::same_as<U, NamespaceEntity>) {
-      return namespaces;
-    } */else if constexpr (std::same_as<U, TypedefEntity>) {
+    } else if constexpr (std::same_as<U, TypedefEntity>) {
       return typedefs;
     } else if constexpr (std::same_as<U, ConceptEntity>) {
       return concepts;
     } else if constexpr (std::same_as<U, OperatorEntity>) {
       return operators;
     } else /*if constexpr (std::same_as<ChildT, MacroEntity>)*/ {
-      // static_assert(std::same_as<U, MacroEntity>);
+      static_assert(std::same_as<U, MacroEntity>);
       return macros;
     }
   }
 
-  template<entity U> const auto& get_for() const {
+  template<typename U>
+    requires (entity<U> and not std::same_as<U, NamespaceEntity>)
+    const auto& get_for() const {
     if constexpr (std::same_as<U, TypeEntity>) {
       return types;
     } else if constexpr (std::same_as<U, FunctionEntity>) {
@@ -147,16 +78,14 @@ template <template <typename> typename T> struct entity_content {
       return variables;
     } else if constexpr (std::same_as<U, EnumEntity>) {
       return enums;
-    } /*else if constexpr (std::same_as<U, NamespaceEntity>) {
-      return namespaces;
-    } */else if constexpr (std::same_as<U, TypedefEntity>) {
+    } else if constexpr (std::same_as<U, TypedefEntity>) {
       return typedefs;
     } else if constexpr (std::same_as<U, ConceptEntity>) {
       return concepts;
     } else if constexpr (std::same_as<U, OperatorEntity>) {
       return operators;
     } else /*if constexpr (std::same_as<ChildT, MacroEntity>)*/ {
-      // static_assert(std::same_as<U, MacroEntity>);
+      static_assert(std::same_as<U, MacroEntity>);
       return macros;
     }
   }
@@ -164,9 +93,12 @@ template <template <typename> typename T> struct entity_content {
 
 struct file_catalog_t {
   // sequence whose source in code_edges is the root and whose destinations were parsed in file
-  template<typename T> using root_ref_t = std::optional<typename entities_storage<T>::sequence_iter>;
+  template<typename T> using root_ref_t =
+    std::optional<typename EdgeSeqStorage<T>::sequence_iter>;
   // all parsed groups and the related destination sequence within code_edges
-  template<typename T> using group_ref_t = std::unordered_map<FwdRef<GroupEntity>, typename entities_storage<T>::sequence_iter>;
+  template<typename T> using group_ref_t =
+    std::unordered_map<FwdRef<GroupEntity>,
+    typename EdgeSeqStorage<T>::sequence_iter>;
   // all entities that are source in code_edges and are **not** root nor a group:
   // for each source s, the edge <s, [destinations from s]> can be removed entirely from code_edges
   template<typename T> using sources_ref_t = std::unordered_set<FwdHashable>;
@@ -191,13 +123,10 @@ struct file_catalog_t {
   file_catalog_t& operator=(const file_catalog_t& other) = delete;
 };
 
-
-
-
 class EntityRegistry {
 public:
   template<typename T> struct children_view_resolver {
-    using type = entities_storage<T>::const_view_t;
+    using type = EdgeSeqStorage<T>::const_view_t;
   };
 
   template<> struct children_view_resolver<NamespaceEntity> {
@@ -207,13 +136,15 @@ public:
   template<entity T> using children_view_t = children_view_resolver<T>::type;
 
 private:
-  template<entity T> using edges_map_t = std::unordered_map<FwdHashable, entities_storage<T>>;
+  template<entity T> using edges_map_t =
+    std::unordered_map<FwdHashable, EdgeSeqStorage<T>>;
 
   template<entity ParentT, entity ChildT> requires container_of<ParentT, ChildT>
   children_view_t<ChildT> _get_children_view(const FwdRef<ParentT>& e) const {
     const edges_map_t<ChildT>& _edges = code_edges.get_for<ChildT>();
     auto it = _edges.find(e);
-    return it != _edges.cend() ? it->second.get_view() : entities_storage<ChildT>::get_empty_view();
+    return it != _edges.cend() ? it->second.get_view()
+      : EdgeSeqStorage<ChildT>::get_empty_view();
   }
 
   template<entity T> children_view_t<T> _get_children_for(const RefVariant& parent) const {
@@ -244,7 +175,8 @@ public:
   }
 
   inline FwdRef<GroupEntity> add_group(auto&&... args) {
-    FwdRef<GroupEntity> res = static_cast<FwdRef<GroupEntity>>(group_entities.emplace_back(std::forward<decltype(args)>(args)...));
+    FwdRef<GroupEntity> res = static_cast<FwdRef<GroupEntity>>(
+      group_entities.emplace_back(std::forward<decltype(args)>(args)...));
     std::string_view name = res->get_name();
     auto [it, newly_inserted] = name_group_map.emplace(name, res);
     if (not newly_inserted) {
@@ -262,11 +194,13 @@ public:
   }
 
   template<entity ChildT, entity ParentT> void remove_edges_sequence(const FwdRef<ParentT>& e,
-    typename entities_storage<ChildT>::sequence_iter& sit) {
+    typename EdgeSeqStorage<ChildT>::sequence_iter& sit) {
     auto& _edges = code_edges.get_for<ChildT>();
     auto it = _edges.find(e);
     if (it == _edges.end()) {
-      throw std::runtime_error(std::format("no edge sequence \"{}\" of type \"{}\"", e->get_name(), entity_name(e)));
+      throw std::runtime_error(
+        std::format("no edge sequence \"{}\" of type \"{}\"",
+          e->get_name(), entity_name(e)));
     }
     it->second.erase_sequence(sit);
   }
@@ -301,9 +235,6 @@ public:
     auto& destinations = cat.destinations.get_for<T>();
     auto& entities = code_entities.get_for<T>();
     for(const auto& e: destinations) {
-      // if constexpr (std::same_as<T, NamespaceEntity>) {
-      //   namespace_map.erase(e->get_full_name());
-      // }
       entities.erase(e);
     }
     destinations.clear();
@@ -457,7 +388,6 @@ public:
       dispatcher.operator()<FunctionEntity>(cat);
       dispatcher.operator()<VariableEntity>(cat);
       dispatcher.operator()<EnumEntity>(cat);
-      // dispatcher.operator()<NamespaceEntity>(cat);
       dispatcher.operator()<TypedefEntity>(cat);
       dispatcher.operator()<ConceptEntity>(cat);
       dispatcher.operator()<OperatorEntity>(cat);
@@ -469,11 +399,9 @@ public:
         namespace_map.erase(e->get_full_name());
         namespaces.erase(e);
       }
-
       // the key views the path of the FileEntity, which is deallocated below
       catalog.erase(it);
     }
-
     auto fit = files_map.find(normalized);
     if (fit == files_map.end()) {
       if (has_catalog) {
@@ -491,7 +419,6 @@ public:
       clearer(storage.template get_for<FunctionEntity>());
       clearer(storage.template get_for<VariableEntity>());
       clearer(storage.template get_for<EnumEntity>());
-      clearer(storage.template get_for<NamespaceEntity>());
       clearer(storage.template get_for<TypedefEntity>());
       clearer(storage.template get_for<ConceptEntity>());
       clearer(storage.template get_for<OperatorEntity>());
@@ -528,27 +455,17 @@ private:
   entity_content<FwdList> code_entities;
 
   // edges
-  entities_storage<GroupEntity> group_edges;
+  EdgeSeqStorage<GroupEntity> group_edges;
   // map: source entity (FwdHashable) -> [destinations sequences]
   // the source entity can be **any** entity: root, group, ...
   entity_content<edges_map_t> code_edges;
-
-
 
   FwdList<NamespaceEntity> namespaces;
   std::unordered_map<std::string_view, FwdRef<NamespaceEntity>> namespace_map;
   CountEdgeStorage<NamespaceEntity> namespace_edges;
 
-
   path_unordered_map<path_str_view, file_catalog_t> catalog;
 };
-
-
-
-
-
-
-
 
 class EntityFileInserter {
 
@@ -623,10 +540,6 @@ class EntityFileInserter {
     }
     cat.destinations.get_for<ChildT>().push_back(child);
   }
-
-
-
-
 
   template<entity ChildT>
   FwdRef<ChildT> _add_child_to_parent_ref(const RefVariant& parent, auto&&... args) {
@@ -710,7 +623,6 @@ public:
   FwdRef<TypedefEntity> add_typedef(const RefVariant& parent, auto&&... args) {
     return _add_child_to_parent_ref<TypedefEntity>(parent, std::forward<decltype(args)>(args)...);
   }
-
 
   template<entity ParentT> requires container_of<ParentT, ConceptEntity>
   FwdRef<ConceptEntity> add_concept(const FwdRef<ParentT>& parent, auto&&... args) {

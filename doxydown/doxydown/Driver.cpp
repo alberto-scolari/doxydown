@@ -3,6 +3,7 @@
 #include <doxydown/CppParser.hpp>
 #include <doxydown/DriverConfigParser.hpp>
 #include <doxydown/FileSystemStatsInfo.hpp>
+#include <doxydown/FileUtils.hpp>
 #include <doxydown/GcovCounter.hpp>
 #include <doxydown/JSONCounter.hpp>
 #include <doxydown/JSONGenerator.hpp>
@@ -235,8 +236,6 @@ void Driver::watch() {
     std::optional<SourceWatcher>{SourceWatcher(config_file->string())} : std::optional<SourceWatcher>{};
   SourceWatcher watcher = SourceWatcher(files_patterns);
 
-  CppParser parser(registry, style);
-
   for (;;){
     std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
@@ -274,21 +273,7 @@ void Driver::watch() {
 
       filenames = watcher.filenames();
 
-      for (const auto& filename: deleted_files) {
-        remove_file(filename);
-      }
-      for (const auto& filename: changed_files) {
-        remove_file(filename);
-      }
-
-      for (const auto& filename: changed_files) {
-        parser.parse(filename, defines, coverage.has_value());
-      }
-      for (const auto& filename: added_files) {
-        parser.parse(filename, defines, coverage.has_value());
-      }
-
-      count();
+      apply_changes(added_files, changed_files, deleted_files);
 
       run_generation();
 
@@ -315,21 +300,47 @@ void Driver::clean() {
 void Driver::parse() {
   CppParser parser(registry, style);
   for (const auto& filename: filenames) {
-    auto fp = filename.lexically_normal();
-    if (fsinfo.contains(fp)) {
-      throw std::runtime_error(std::format("file \"{}\" is already parsed", fp));
-    }
-    std::optional<FwdRef<FileEntity>> file = parser.parse(fp, defines, coverage.has_value());
-    if (not file) {
-      continue;
-    }
-    fsinfo.add_file(fp, *file);
+    parse_file(parser, filename);
   }
+}
+
+void Driver::parse_file(CppParser& parser, const std::filesystem::path& filename) {
+  auto fp = to_cwd_relative(filename);
+  if (fsinfo.contains(fp)) {
+    throw std::runtime_error(std::format("file \"{}\" is already parsed", fp));
+  }
+  std::optional<FwdRef<FileEntity>> file = parser.parse(fp, defines, coverage.has_value());
+  if (not file) {
+    return;
+  }
+  fsinfo.add_file(fp, *file);
+}
+
+void Driver::apply_changes(const std::unordered_set<std::filesystem::path>& added,
+    const std::unordered_set<std::filesystem::path>& changed,
+    const std::unordered_set<std::filesystem::path>& deleted) {
+  for (const auto& filename: deleted) {
+    remove_file(filename);
+  }
+  for (const auto& filename: changed) {
+    remove_file(filename);
+  }
+  // same per-file step as parse(), so that files are tracked in fsinfo too
+  CppParser parser(registry, style);
+  for (const auto& filename: changed) {
+    parse_file(parser, filename);
+  }
+  for (const auto& filename: added) {
+    parse_file(parser, filename);
+  }
+  count();
 }
 
 void Driver::count() {
   if (coverage) {
     try {
+      // counts are recomputed from scratch, also for files parsed earlier
+      reset_coverage();
       auto ext = coverage->extension();
       if (ext == ".gcov") {
         GcovCounter counter;
@@ -348,10 +359,24 @@ void Driver::count() {
   }
 }
 
+void Driver::reset_coverage() {
+  if (not fsinfo.lookup_dir(DEF_ROOT_PATH)) {
+    return; // no files
+  }
+  DirStackController controller{fsinfo};
+  for (auto& [path, dirinfo]: dag_dfs_traverse(controller)) {
+    for (FwdRef<FileEntity> fe: dirinfo.files) {
+      fe->reset_coverage();
+    }
+  }
+}
+
 void Driver::aggregate_stats() {
   DirStackController controller{fsinfo};
   for (auto& [path, dirinfo]:
     dag_dfs_traverse<DfsTraversalType::POST>(controller)) {
+    // recomputed from scratch: children are visited first (post order)
+    dirinfo.stats = LineStats{};
     for(const FwdRef<FileEntity> fe: dirinfo.files) {
       dirinfo.stats += *fe;
     }
@@ -390,8 +415,9 @@ void Driver::run_generation() {
 }
 
 void Driver::remove_file(const std::filesystem::path filename) {
-  fsinfo.remove_file(filename);
-  registry.remove_file(filename);
+  const std::filesystem::path fp = to_cwd_relative(filename);
+  fsinfo.remove_file(fp);
+  registry.remove_file(fp);
 }
 
 void Driver::groups(const YAMLNode& groups_root) {

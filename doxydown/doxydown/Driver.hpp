@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+class CppParser;
 class DriverConfigParser;
 class YAMLNode;
 
@@ -58,6 +59,25 @@ public:
    * Clean documentation.
    */
   void clean();
+
+  /**
+   * Updates the parsed sources after some of them changed on disk, as watch()
+   * does on every detected change: deleted and changed files are removed,
+   * changed and added files are parsed again, and coverage is counted again.
+   * The documentation is not regenerated.
+   *
+   * @param added Files that appeared.
+   * @param changed Files that were modified.
+   * @param deleted Files that disappeared.
+   */
+  void apply_changes(const std::unordered_set<std::filesystem::path>& added,
+    const std::unordered_set<std::filesystem::path>& changed,
+    const std::unordered_set<std::filesystem::path>& deleted);
+
+  /**
+   * File system hierarchy of the parsed sources, with their coverage stats.
+   */
+  const FileSystemStatsInfo& get_fsinfo() const noexcept { return fsinfo; }
 
 private:
   /**
@@ -117,9 +137,20 @@ private:
   void parse();
 
   /**
+   * Parse one source file and track it in fsinfo.
+   */
+  void parse_file(CppParser& parser, const std::filesystem::path& filename);
+
+  /**
    * Count line coverage.
    */
   void count();
+
+  /**
+   * Clear the coverage counts of all tracked files, so that count() can
+   * recompute them from scratch.
+   */
+  void reset_coverage();
 
   void aggregate_stats();
 

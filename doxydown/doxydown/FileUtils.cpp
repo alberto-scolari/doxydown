@@ -41,3 +41,12 @@ std::string to_string(const path_str_view& view) {
 const std::filesystem::path DEF_ROOT_PATH = std::filesystem::path{"."} / "" ;
 
 const std::filesystem::path SEPARATOR_PATH = std::filesystem::path{"/"}.make_preferred();
+
+std::filesystem::path to_cwd_relative(const std::filesystem::path& path) {
+  std::filesystem::path normal = path.lexically_normal();
+  if (not normal.has_root_path()) {
+    return normal;
+  }
+  std::filesystem::path relative = normal.lexically_relative(std::filesystem::current_path());
+  return relative.empty() ? normal : relative;
+}

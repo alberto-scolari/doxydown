@@ -42,6 +42,14 @@ public:
 
   const YAMLNode& get_root() const noexcept { return root; }
 
+  /**
+   * Turns the paths given on the command line (output, coverage) into weakly
+   * canonical paths, like the ones read from the configuration file.
+   *
+   * @throw std::runtime_error if a path cannot be made canonical.
+   */
+  void canonicalize_cli_paths();
+
   void parse_config_yaml(const std::string_view& info);
 
   std::unordered_map<std::string, std::string> get_defines() const;
@@ -49,7 +57,7 @@ public:
   std::pair<std::unordered_set<std::filesystem::path>, std::vector<std::string>>
     get_filenames_and_patterns() const;
 private:
-  std::optional<StyleOption> style;
+  mutable std::optional<StyleOption> style;
 
   std::optional<std::filesystem::path> yaml_path;
   YAMLNode root;

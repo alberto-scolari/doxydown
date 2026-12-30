@@ -131,8 +131,23 @@ inline std::string line(std::string_view str) {
   return std::format("{}", liner(str));
 }
 
+/**
+ * The first sentence of the entity's docs, or the whole docs if none is found.
+ *
+ * A sentence ends at the first '.', '?' or '!' that is followed by whitespace
+ * or by the end of the docs. Punctuation elsewhere (e.g. "1.2", "a: b") does
+ * not end the sentence, nor does any punctuation inside `code` spans or
+ * [text](link) Markdown links.
+ */
 template<std::derived_from<Documentable> T> std::string_view brief(const FwdRef<T>& entity) {
-  static const std::regex reg("^(`.*?`|\\[.*?\\]\\(.*?\\)|[^;:.?!])*[\\.\\?\\!](?=\\s|$)", REGEX_FLAGS);
+  static const std::regex reg(
+    "^(?:"
+      "`[^`]*`"                  // code span
+      "|\\[[^\\]]*\\]\\([^)]*\\)" // Markdown link
+      "|[^.?!]"                  // any non-terminator character
+      "|[.?!](?!\\s|$)"          // terminator not ending a sentence
+    ")*[.?!](?=\\s|$)",
+    REGEX_FLAGS);
   std::string_view docs = entity->get_docs();
   std::match_results<std::string_view::const_iterator> match;
   std::string_view matched_substr =

@@ -25,10 +25,13 @@
 #include <string_view>
 #include <vector>
 
+#include <doxydown/tests/utils.hpp>
+
 namespace fs = std::filesystem;
 
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using ::testing::UnorderedElementsAre;
 
 namespace {
 
@@ -243,15 +246,15 @@ TEST_F(EntityRegistryTest, NamespacesByFullName) {
   EXPECT_FALSE(registry.get_namespace("inner").has_value());
 }
 
-TEST_F(EntityRegistryTest, FirstNamespaceWithSameFullNameIsKept) {
+TEST_F(EntityRegistryTest, AddingSameNamespaceThrows) {
   FwdRef<FileEntity> a = file("a.hpp");
   FwdRef<FileEntity> b = file("b.hpp");
   Inserter ia(a, registry);
   Inserter ib(b, registry);
   FwdRef<NamespaceEntity> first = ns(ia, a, root(), "n", "n");
-  ns(ib, b, root(), "n", "n");
-  EXPECT_EQ(*registry.get_namespace("n"), first);
-  EXPECT_THAT(names(registry.get_namespace_children_for(root())), ElementsAre("n", "n"));
+  EXPECT_THROW(ns(ib, b, root(), "n", "n"), std::logic_error);
+  EXPECT_EQ(registry.get_namespace("n").value(), first);
+  EXPECT_THAT(names(registry.get_namespace_children_for(root())), ElementsAre("n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -409,7 +412,7 @@ TEST_F(EntityRegistryTest, ClearRemovesEverythingButRoot) {
 // created by a.hpp), so a file can add children to an entity owned by another
 // file. Removing one file must not affect what the other file contributed.
 
-TEST_F(EntityRegistryTest, DISABLED_RemovingFileKeepsOtherFilesChildrenOfSharedParent) {
+TEST_F(EntityRegistryTest, RemovingFileKeepsOtherFilesChildrenOfSharedParent) {
   FwdRef<FileEntity> a = file("a.hpp");
   FwdRef<FileEntity> b = file("b.hpp");
   FwdRef<NamespaceEntity> shared = [&] {
@@ -421,18 +424,21 @@ TEST_F(EntityRegistryTest, DISABLED_RemovingFileKeepsOtherFilesChildrenOfSharedP
   }();
   {
     Inserter ib(b, registry);
+    // namespace `a` must be registered also for `b.hpp`
+    ib.register_existing_namespace(root(), shared);
     ns(ib, b, shared, "b", "a::b");
     fn(ib, b, shared, "fb");
   }
-  EXPECT_THAT(names(registry.get_namespace_children_for(shared)), ElementsAre("x", "b"));
-  EXPECT_THAT(names(registry.get_function_children_for(shared)), ElementsAre("fa", "fb"));
+  EXPECT_THAT(names(registry.get_namespace_children_for(shared)), UnorderedElementsAre("x", "b"));
+  EXPECT_THAT(names(registry.get_function_children_for(shared)), UnorderedElementsAre("fa", "fb"));
 
-  registry.remove_file("b.hpp");
+  registry.remove_file("b.hpp"
+  );
   EXPECT_THAT(names(registry.get_namespace_children_for(shared)), ElementsAre("x"));
   EXPECT_THAT(names(registry.get_function_children_for(shared)), ElementsAre("fa"));
 }
 
-TEST_F(EntityRegistryTest, DISABLED_RemovingSecondNamespaceKeepsFirstFindable) {
+TEST_F(EntityRegistryTest, RemovingSecondNamespaceKeepsFirstFindable) {
   FwdRef<FileEntity> a = file("a.hpp");
   FwdRef<FileEntity> b = file("b.hpp");
   FwdRef<NamespaceEntity> first = [&] {
@@ -441,7 +447,8 @@ TEST_F(EntityRegistryTest, DISABLED_RemovingSecondNamespaceKeepsFirstFindable) {
   }();
   {
     Inserter ib(b, registry);
-    ns(ib, b, root(), "n", "n");
+    // ns(ib, b, root(), "n", "n");
+    ib.register_existing_namespace(root(), first);
   }
   registry.remove_file("b.hpp");
   ASSERT_TRUE(registry.get_namespace("n").has_value());

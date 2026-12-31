@@ -14,7 +14,6 @@
 #include <variant>
 #include <vector>
 
-
 template<entity T> class EdgeStorage {
 public:
   using children_storage_t = std::unordered_set<FwdRef<T>>;

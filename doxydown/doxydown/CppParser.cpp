@@ -320,6 +320,7 @@ RefVariant CppParser::make_nested_namespace(
     const bool is_last = std::next(it) == parts.end();
     if (auto ns = registry.get_namespace(full_name_start);
       not is_last and ns.has_value()) {
+      ps.inserter.register_existing_namespace(previous_opt.value(), ns.value());
       previous_opt = ns.value();
       // the namespace already exists: do not create it
     } else {

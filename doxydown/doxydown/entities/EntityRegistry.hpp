@@ -92,13 +92,6 @@ template <template <typename> typename T> struct entity_content {
 };
 
 struct file_catalog_t {
-  // sequence whose source in code_edges is the root and whose destinations were parsed in file
-  template<typename T> using root_ref_t =
-    std::optional<typename EdgeSeqStorage<T>::sequence_iter>;
-  // all parsed groups and the related destination sequence within code_edges
-  template<typename T> using group_ref_t =
-    std::unordered_map<FwdRef<GroupEntity>,
-    typename EdgeSeqStorage<T>::sequence_iter>;
   // all entities that are source in code_edges and are **not** root nor a group:
   // for each source s, the edge <s, [destinations from s]> can be removed entirely from code_edges
   template<typename T> using sources_ref_t = std::unordered_set<FwdHashable>;
@@ -106,8 +99,12 @@ struct file_catalog_t {
   // they must be "vacuumed" from code_entities at the end of file removal
   template<typename T> using entities_ref_t = std::vector<FwdRef<T>>;
 
-  entity_content<root_ref_t> root_sequence;
-  entity_content<group_ref_t> groups_sequence;
+  template<typename T> using non_odr_seq_map_t =
+    std::unordered_map<FwdHashable,
+    typename EdgeSeqStorage<T>::sequence_iter>;
+
+  entity_content<non_odr_seq_map_t> non_odr_seqs;
+
   entity_content<sources_ref_t> sources;
   entity_content<entities_ref_t> destinations;
 
@@ -123,17 +120,20 @@ struct file_catalog_t {
   file_catalog_t& operator=(const file_catalog_t& other) = delete;
 };
 
+namespace {
+template<typename T> struct _children_view_resolver {
+  using type = EdgeSeqStorage<T>::const_view_t;
+};
+
+template<> struct _children_view_resolver<NamespaceEntity> {
+  using type = CountEdgeStorage<NamespaceEntity>::view_t;
+};
+}
+
 class EntityRegistry {
 public:
-  template<typename T> struct children_view_resolver {
-    using type = EdgeSeqStorage<T>::const_view_t;
-  };
 
-  template<> struct children_view_resolver<NamespaceEntity> {
-    using type = CountEdgeStorage<NamespaceEntity>::view_t;
-  };
-
-  template<entity T> using children_view_t = children_view_resolver<T>::type;
+  template<entity T> using children_view_t = _children_view_resolver<T>::type;
 
 private:
   template<entity T> using edges_map_t =
@@ -205,23 +205,6 @@ public:
     it->second.erase_sequence(sit);
   }
 
-  template<entity T> void remove_file_root_edges(file_catalog_t& cat) {
-    auto& rs = cat.root_sequence.get_for<T>();
-    if (not rs) {
-      return;
-    }
-    remove_edges_sequence<T>(*root.begin(), *rs);
-    rs.reset();
-  }
-
-  template<entity T> void remove_file_group_edges(file_catalog_t& cat) {
-    auto& groups = cat.groups_sequence.get_for<T>();
-    for(auto& [group, group_sit]: groups) {
-      remove_edges_sequence<T>(group, group_sit);
-    }
-    groups.clear();
-  }
-
   template<entity T> void remove_file_sources(file_catalog_t& cat) {
     auto& _edges = code_edges.get_for<T>();
     auto& sources = cat.sources.get_for<T>();
@@ -231,7 +214,7 @@ public:
     sources.clear();
   }
 
-  template<entity T> void remove_file_catalog(file_catalog_t& cat) {
+  template<entity T> void remove_file_destinations(file_catalog_t& cat) {
     auto& destinations = cat.destinations.get_for<T>();
     auto& entities = code_entities.get_for<T>();
     for(const auto& e: destinations) {
@@ -373,15 +356,25 @@ public:
     const bool has_catalog = it != catalog.end();
     if (has_catalog) {
       file_catalog_t& cat = it->second;
-      auto dispatcher = [this]<entity T>(file_catalog_t& cat) {
-        // remove <root, [destinations]> for file (if any)
-        remove_file_root_edges<T>(cat);
-        // for each group g, remove all <g, [destinations]> pairs for file (if any)
-        remove_file_group_edges<T>(cat);
+      auto deleted = namespace_edges.evacuate_subgraph(cat.local_namespace_edges);
+
+      auto dispatcher = [this, &deleted]<entity T>(file_catalog_t& cat) {
+        // remove sequences of non-namespace objects from this file
+        // (for which ODR is valid) which have a namespace as parent
+        auto& edges_ns_parent = code_edges.get_for<T>();
+        auto& non_odr_seqs = cat.non_odr_seqs.get_for<T>();
+        for(auto& [ns, it]: non_odr_seqs) {
+          edges_ns_parent.at(ns).erase_sequence(it);
+        }
+        // also remove edge if the parent was deleted
+        for(const auto& ns: deleted) {
+          edges_ns_parent.erase(ns);
+        }
+        non_odr_seqs.clear();
         // for each entity source, remove any <source, destinations> pair for file
         remove_file_sources<T>(cat);
         // deallocate all entities (both source and destination)
-        remove_file_catalog<T>(cat);
+        remove_file_destinations<T>(cat);
       };
 
       dispatcher.operator()<TypeEntity>(cat);
@@ -393,8 +386,6 @@ public:
       dispatcher.operator()<OperatorEntity>(cat);
       dispatcher.operator()<MacroEntity>(cat);
 
-      std::vector<FwdRef<NamespaceEntity>> deleted =
-        namespace_edges.evacuate_subgraph(cat.local_namespace_edges);
       for(const auto& e: deleted) {
         namespace_map.erase(e->get_full_name());
         namespaces.erase(e);
@@ -472,9 +463,15 @@ class EntityFileInserter {
   template<entity ChildT>
   FwdRef<ChildT> _make_child(auto&&... args) {
     if constexpr (std::same_as<ChildT, NamespaceEntity>) {
-      return static_cast<FwdRef<NamespaceEntity>>(
+      FwdRef<NamespaceEntity> result = static_cast<FwdRef<NamespaceEntity>>(
         registry.namespaces.emplace_back(std::forward<decltype(args)>(args)...)
       );
+      if (auto it = registry.namespace_map.find(result->get_full_name());
+        it != registry.namespace_map.cend()) {
+        throw std::logic_error(
+          std::format("Duplicated namespace \"{}\"", result->get_full_name()));
+      }
+      return result;
     } else {
       return static_cast<FwdRef<ChildT>>(
         registry.code_entities.get_for<ChildT>().emplace_back(std::forward<decltype(args)>(args)...)
@@ -490,7 +487,7 @@ class EntityFileInserter {
   }
 
   template<entity ParentT, entity ChildT> requires container_of<ParentT, ChildT>
-  void _add_child_to_parent(const FwdRef<ParentT>& parent, FwdRef<ChildT>& child) {
+  void _add_child_to_parent(const FwdRef<ParentT>& parent, const FwdRef<ChildT>& child) {
     if constexpr (std::same_as<ChildT, NamespaceEntity>) {
       _add_ns_to_parent(parent, child);
     } else {
@@ -499,7 +496,7 @@ class EntityFileInserter {
   }
 
   template<entity ParentT> requires container_of<ParentT, NamespaceEntity>
-  void _add_ns_to_parent(const FwdRef<ParentT>& parent, FwdRef<NamespaceEntity>& child) {
+  void _add_ns_to_parent(const FwdRef<ParentT>& parent, const FwdRef<NamespaceEntity>& child) {
     if (not catalog) {
       catalog = std::ref(registry.catalog[file.native()]);
     }
@@ -512,11 +509,12 @@ class EntityFileInserter {
 
   template<entity ParentT, entity ChildT>
   requires (container_of<ParentT, ChildT> and not std::same_as<ChildT, NamespaceEntity>)
-  void _add_to_parent(const FwdRef<ParentT>& parent, FwdRef<ChildT>& child) {
+  void _add_to_parent(const FwdRef<ParentT>& parent, const FwdRef<ChildT>& child) {
     if (not catalog) {
       catalog = std::ref(registry.catalog[file.native()]);
     }
     file_catalog_t& cat = catalog.value().get();
+    /*
     if constexpr (std::same_as<ParentT, RootEntity>) {
       auto& root_refs = cat.root_sequence.get_for<ChildT>();
       if (not root_refs) {
@@ -535,6 +533,33 @@ class EntityFileInserter {
     } else {
       // get source per child type: the same parent can thus appear as father
       // of children of multiple types
+      if constexpr (std::same_as<ParentT, NamespaceEntity>) {
+        auto& ns_foreign_edges = cat.local_ns_foreign_edges.get_for<ChildT>();
+        auto insert_it = ns_foreign_edges.find(parent);
+        if (insert_it == ns_foreign_edges.end()) {
+          auto iter = registry.code_edges.get_for<ChildT>()[parent].back_new_iter();
+          auto [it, _] = ns_foreign_edges.try_emplace(parent, iter);
+          insert_it = it;
+        }
+        insert_it->second->push_back(child);
+      } else {
+        cat.sources.get_for<ChildT>().insert(parent);
+        registry.code_edges.get_for<ChildT>()[parent].back_iter()->push_back(child);
+      }
+    }
+    */
+    if constexpr (std::same_as<ParentT, RootEntity>
+      or std::same_as<ParentT, GroupEntity>
+      or std::same_as<ParentT, NamespaceEntity>) {
+      auto& non_odr_edges = cat.non_odr_seqs.get_for<ChildT>();
+      auto ref_it = non_odr_edges.find(parent);
+      if (ref_it == non_odr_edges.end()) {
+        auto iter = registry.code_edges.get_for<ChildT>()[parent].back_new_iter();
+        auto [it, _] = non_odr_edges.try_emplace(parent, iter);
+        ref_it = it;
+      }
+      ref_it->second->push_back(child);
+    } else {
       cat.sources.get_for<ChildT>().insert(parent);
       registry.code_edges.get_for<ChildT>()[parent].back_iter()->push_back(child);
     }
@@ -543,22 +568,17 @@ class EntityFileInserter {
 
   template<entity ChildT>
   FwdRef<ChildT> _add_child_to_parent_ref(const RefVariant& parent, auto&&... args) {
-    FwdRef<ChildT> result = _make_child<ChildT>(std::forward<decltype(args)>(args)...);
-    std::visit([this, &result]<entity ParentT>(const FwdRef<ParentT>& p) {
+    return std::visit([&]<entity ParentT>(const FwdRef<ParentT>& p) -> std::optional<FwdRef<ChildT>> {
       if constexpr (not container_of<ParentT, ChildT>) {
-        std::string child_name{result->get_name()};
-        if constexpr (std::same_as<ChildT, NamespaceEntity>) {
-          registry.namespaces.erase(result);
-        } else {
-          registry.code_entities.get_for<ChildT>().erase(result);
-        }
-        throw std::runtime_error(std::format("Cannot insert {} \"{}\" into {} \"{}\"",
-          entity_name<ChildT>(), child_name, entity_name<ParentT>(), p->get_name()));
+        throw std::runtime_error(std::format("Cannot insert {} into {} \"{}\"",
+          entity_name<ChildT>(), entity_name<ParentT>(), p->get_name()));
+        return {};
       } else {
+        FwdRef<ChildT> result = _make_child<ChildT>(std::forward<decltype(args)>(args)...);
         this->_add_child_to_parent<ParentT, ChildT>(p, result);
+        return result;
       }
-    }, parent);
-    return result;
+    }, parent).value();
   }
 
 public:
@@ -649,6 +669,22 @@ public:
 
   FwdRef<MacroEntity> add_macro(const RefVariant& parent, auto&&... args) {
     return _add_child_to_parent_ref<MacroEntity>(parent, std::forward<decltype(args)>(args)...);
+  }
+
+  template<entity ParentT> requires container_of<ParentT, NamespaceEntity>
+  void register_existing_namespace(const FwdRef<ParentT>& parent, const FwdRef<NamespaceEntity>& child) {
+    _add_ns_to_parent(parent, child);
+  }
+
+  void register_existing_namespace(const RefVariant& parent, const FwdRef<NamespaceEntity>& child) {
+    return std::visit([&]<entity ParentT>(const FwdRef<ParentT>& p) {
+      if constexpr (not container_of<ParentT, NamespaceEntity>) {
+        throw std::runtime_error(std::format("Cannot insert a namespace into {} \"{}\"",
+          entity_name<ParentT>(), p->get_name()));
+      } else {
+        this->_add_ns_to_parent<ParentT>(p, child);
+      }
+    }, parent);
   }
 
 private:

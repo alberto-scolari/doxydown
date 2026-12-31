@@ -199,30 +199,28 @@ public:
   }
 };
 
-template<entity T> class CountEdgeStorage: protected EdgeStorage<T> {
+template<entity T> class CountEdgeStorage: public EdgeStorage<T> {
 public:
-
   using view_t = EdgeStorage<T>::view_t;
 
-  void insert(const FwdRef<RootEntity>&, const FwdRef<T>& child) {
-    this->root_edges.insert(child);
+  void insert(const FwdRef<RootEntity>& r, const FwdRef<T>& child) {
+    this->EdgeStorage<T>::insert(r, child);
     increment_count(child);
   }
 
   void insert(const FwdRef<GroupEntity>& group, const FwdRef<T>& child) {
-    this->group_edges[group].insert(child);
+    this->EdgeStorage<T>::insert(group, child);
     increment_count(child);
   }
 
   void insert(const FwdRef<T>& parent, const FwdRef<T>& child) {
-    this->edges[parent].insert(child);
+    this->EdgeStorage<T>::insert(parent, child);
     increment_count(child);
   }
 
   std::vector<FwdRef<T>> evacuate_subgraph(const EdgeStorage<T>& subgraph) {
     std::vector<FwdRef<T>> deleted;
     std::queue<FwdRef<T>> leaves;
-
     auto roots_deleter = [&](const std::unordered_set<FwdRef<T>>& subg,
       std::unordered_set<FwdRef<T>>& glob) {
       for(const auto& e: subg) {

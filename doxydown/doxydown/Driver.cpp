@@ -428,9 +428,10 @@ void Driver::groups(const YAMLNode& groups_root) {
     if (not s->isMapping()) {
       throw std::runtime_error("invalid group mapping");
     }
-    std::string_view name = s->isValue("name") ? std::string_view{s->value("name")} : "";
-    std::string_view title = s->isValue("title") ? std::string_view{s->value("title")} : "";
-    std::string_view desc = s->isValue("description") ? std::string_view{s->value("description")} : "";
+    constexpr std::string_view EMPTY = "";
+    std::string_view name = s->isValue("name") ? s->value("name") : EMPTY;
+    std::string_view title = s->isValue("title") ? s->value("title") : EMPTY;
+    std::string_view desc = s->isValue("description") ? s->value("description") : EMPTY;
     if (name.size() == 0 or std::all_of(name.begin(), name.end(),
       [](unsigned char c) {return std::isspace(c); })) {
       warn("a group is missing a name in the configuration file.");

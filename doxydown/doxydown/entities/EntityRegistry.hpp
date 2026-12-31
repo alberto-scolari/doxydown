@@ -120,6 +120,7 @@ struct file_catalog_t {
   file_catalog_t& operator=(const file_catalog_t& other) = delete;
 };
 
+namespace {
 template<typename T> struct _children_view_resolver {
   using type = EdgeSeqStorage<T>::const_view_t;
 };
@@ -127,6 +128,7 @@ template<typename T> struct _children_view_resolver {
 template<> struct _children_view_resolver<NamespaceEntity> {
   using type = CountEdgeStorage<NamespaceEntity>::view_t;
 };
+}
 
 class EntityRegistry {
 public:
@@ -270,11 +272,11 @@ public:
   }
 
   template<entity ParentT> requires container_of<ParentT, NamespaceEntity>
-  CountEdgeStorage<NamespaceEntity>::view_t get_namespace_children_for(const FwdRef<ParentT>& parent) const {
+  children_view_t<NamespaceEntity> get_namespace_children_for(const FwdRef<ParentT>& parent) const {
     return namespace_edges.get_children_view(parent);
   }
 
-  CountEdgeStorage<NamespaceEntity>::view_t get_namespace_children_for(const RefVariant& parent) const {
+  children_view_t<NamespaceEntity> get_namespace_children_for(const RefVariant& parent) const {
     return std::visit([this]<entity ParentT>(const FwdRef<ParentT>& p) -> CountEdgeStorage<NamespaceEntity>::view_t {
       if constexpr (not container_of<ParentT, NamespaceEntity>) {
         throw std::logic_error(std::format("Entities of type {} have no children of type {}",

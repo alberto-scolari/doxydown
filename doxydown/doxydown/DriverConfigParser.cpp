@@ -11,6 +11,29 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
+
+namespace {
+
+/**
+ * Replaces `path` with its weakly canonical form (absolute, normalized, with
+ * the existing part of the path resolved).
+ *
+ * @param path Path to transform.
+ * @param source Where `path` comes from, for the error message.
+ * @throw std::runtime_error if the path cannot be made canonical.
+ */
+void make_weakly_canonical(std::filesystem::path& path, std::string_view source) {
+  std::error_code ec;
+  std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+  if (ec) {
+    throw std::runtime_error(std::format("{}: value \"{}\" is not a valid path",
+      source, path));
+  }
+  path = std::move(canonical);
+}
+
+} // namespace
 
 std::string_view DriverConfigParser::get_title() const noexcept {
   return get_or_default<std::string_view>(title, "");
@@ -25,6 +48,7 @@ const std::filesystem::path& DriverConfigParser::get_output() const noexcept {
 }
 
 StyleOption DriverConfigParser::get_style() const {
+  // the command line (style_str) takes precedence over the config file (style)
   if (not style and style_str) {
     std::optional<StyleOption> parsed = str_to_style_option(style_str.value());
     if (not parsed) {
@@ -32,6 +56,7 @@ StyleOption DriverConfigParser::get_style() const {
         "value \"{}\" from command line does not correspond to any style option",
         style_str.value()));
     }
+    style = parsed.value();
   }
   return get_or_default(style, StyleOption::MKDOCS);
 }
@@ -53,7 +78,8 @@ void DriverConfigParser::parse_config_yaml(const std::string_view& _yaml_path) {
     }
     return false;
   };
-  if (parse_value("style")) {
+  // values already set (from the command line) take precedence over the file
+  if (not style_str and parse_value("style")) {
     std::optional<StyleOption> parsed = str_to_style_option(buffer);
     if (not parsed) {
       throw std::runtime_error(std::format(
@@ -63,10 +89,10 @@ void DriverConfigParser::parse_config_yaml(const std::string_view& _yaml_path) {
       style = parsed;
     }
   }
-  if (parse_value("title")) {
+  if (not title and parse_value("title")) {
     title = buffer;
   }
-  if (parse_value("description")) {
+  if (not description and parse_value("description")) {
     description = buffer;
   }
 
@@ -74,7 +100,7 @@ void DriverConfigParser::parse_config_yaml(const std::string_view& _yaml_path) {
     std::pair<std::string_view, std::optional<std::filesystem::path>&>
   > file_members{{"output", output}, {"coverage", coverage}};
   for(auto& [value, member]: file_members) {
-    if (not parse_value(value)) {
+    if (member or not parse_value(value)) {
       continue;
     }
     try {
@@ -85,12 +111,18 @@ void DriverConfigParser::parse_config_yaml(const std::string_view& _yaml_path) {
       );
       throw;
     }
-    std::error_code ec;
-    member = std::filesystem::weakly_canonical(member.value(), ec);
-    if (ec) {
-      throw std::runtime_error(std::format(
-        "from configuration file \"{}\": field \"{}\", value \"{}\" is not a valid path",
-        _yaml_path, value, buffer));
+    make_weakly_canonical(*member, std::format(
+      "from configuration file \"{}\": field \"{}\"", _yaml_path, value));
+  }
+}
+
+void DriverConfigParser::canonicalize_cli_paths() {
+  std::initializer_list<
+    std::pair<std::string_view, std::optional<std::filesystem::path>&>
+  > cli_paths{{"--output", output}, {"--coverage", coverage}};
+  for (auto& [option, member]: cli_paths) {
+    if (member) {
+      make_weakly_canonical(*member, std::format("from command line option {}", option));
     }
   }
 }

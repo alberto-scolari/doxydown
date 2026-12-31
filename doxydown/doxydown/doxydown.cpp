@@ -28,7 +28,8 @@ static constexpr std::initializer_list<std::string_view> DOXIDOWN_CONF_FILES{
 };
 
 int main(int argc, char** argv) {
-  /* read config file first, so that command-line options can override */
+  /* command-line options are parsed first; the config file then only fills
+   * the options that were not given on the command line */
   DriverConfigParser config_parser;
   /* handle command line */
   CliCommand command = CliCommand::NONE;
@@ -67,6 +68,7 @@ int main(int argc, char** argv) {
     app.require_subcommand(1);
     CLI11_PARSE(app, argc, argv);
   }
+  config_parser.canonicalize_cli_paths();
 
   auto iter = std::ranges::find_if(DOXIDOWN_CONF_FILES, [](const std::string_view& f) {
     return std::filesystem::exists(f);

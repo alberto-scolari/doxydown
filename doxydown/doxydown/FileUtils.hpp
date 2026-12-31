@@ -19,6 +19,19 @@ extern const std::filesystem::path DEF_ROOT_PATH;
 
 extern const std::filesystem::path SEPARATOR_PATH;
 
+/**
+ * Normalizes `path` and, if it is absolute, makes it relative to the current
+ * working directory. The conversion is lexical: symbolic links are not
+ * resolved, so a path through a symlinked directory keeps that directory.
+ *
+ * If an absolute path cannot be expressed relative to the working directory
+ * (e.g., it is on another drive), it is returned normalized but absolute.
+ *
+ * @param path Path to convert.
+ * @return The normalized, working-directory-relative path.
+ */
+std::filesystem::path to_cwd_relative(const std::filesystem::path& path);
+
 class path_ref {
 public:
   path_ref() = delete;

@@ -3,6 +3,7 @@
 #include <doxydown/CppParser.hpp>
 #include <doxydown/DriverConfigParser.hpp>
 #include <doxydown/FileSystemStatsInfo.hpp>
+#include <doxydown/FileUtils.hpp>
 #include <doxydown/GcovCounter.hpp>
 #include <doxydown/JSONCounter.hpp>
 #include <doxydown/JSONGenerator.hpp>
@@ -104,7 +105,7 @@ extra_javascript:
  *
  * @ingroup developer
  */
-static const char* init_docs_stylesheets_doxydown_css =
+static constexpr std::string_view init_docs_stylesheets_doxydown_css =
 R""""(:root {
   --md-admonition-icon--variable: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.41 3c1.39 2.71 1.94 5.84 1.59 9-.2 3.16-1.3 6.29-3.17 9l-1.53-1c1.61-2.43 2.55-5.2 2.7-8 .34-2.8-.11-5.57-1.3-8l1.71-1M5.17 3 6.7 4C5.09 6.43 4.15 9.2 4 12c-.34 2.8.12 5.57 1.3 8l-1.69 1c-1.4-2.71-1.96-5.83-1.61-9 .2-3.16 1.3-6.29 3.17-9m6.91 7.68 2.32-3.23h2.53l-3.78 5 2.2 4.92h-2.26L11.71 14l-2.43 3.33H6.76l3.9-5.12-2.13-4.76h2.27l1.28 3.23Z"/></svg>');
   --md-admonition-icon--function: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M15.6 5.29c-1.1-.1-2.07.71-2.17 1.82L13.18 10H16v2h-3l-.44 5.07a3.986 3.986 0 0 1-4.33 3.63 4.007 4.007 0 0 1-3.06-1.87l1.5-1.5c.24.74.9 1.31 1.73 1.38 1.1.1 2.07-.71 2.17-1.82L11 12H8v-2h3.17l.27-3.07c.19-2.2 2.13-3.83 4.33-3.63 1.31.11 2.41.84 3.06 1.87l-1.5 1.5c-.24-.74-.9-1.31-1.73-1.38Z"/></svg>');
@@ -170,7 +171,7 @@ R""""(:root {
  *
  * @ingroup developer
  */
-static const char* init_docs_overrides_partials_copyright_html =
+static constexpr std::string_view init_docs_overrides_partials_copyright_html =
 R""""(<div class="md-copyright">
   {% if config.copyright %}
     <div class="md-copyright__highlight">
@@ -235,8 +236,6 @@ void Driver::watch() {
     std::optional<SourceWatcher>{SourceWatcher(config_file->string())} : std::optional<SourceWatcher>{};
   SourceWatcher watcher = SourceWatcher(files_patterns);
 
-  CppParser parser(registry, style);
-
   for (;;){
     std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
@@ -274,21 +273,7 @@ void Driver::watch() {
 
       filenames = watcher.filenames();
 
-      for (const auto& filename: deleted_files) {
-        remove_file(filename);
-      }
-      for (const auto& filename: changed_files) {
-        remove_file(filename);
-      }
-
-      for (const auto& filename: changed_files) {
-        parser.parse(filename, defines, coverage.has_value());
-      }
-      for (const auto& filename: added_files) {
-        parser.parse(filename, defines, coverage.has_value());
-      }
-
-      count();
+      apply_changes(added_files, changed_files, deleted_files);
 
       run_generation();
 
@@ -315,21 +300,47 @@ void Driver::clean() {
 void Driver::parse() {
   CppParser parser(registry, style);
   for (const auto& filename: filenames) {
-    auto fp = filename.lexically_normal();
-    if (fsinfo.contains(fp)) {
-      throw std::runtime_error(std::format("file \"{}\" is already parsed", fp));
-    }
-    std::optional<FwdRef<FileEntity>> file = parser.parse(fp, defines, coverage.has_value());
-    if (not file) {
-      continue;
-    }
-    fsinfo.add_file(fp, *file);
+    parse_file(parser, filename);
   }
+}
+
+void Driver::parse_file(CppParser& parser, const std::filesystem::path& filename) {
+  auto fp = to_cwd_relative(filename);
+  if (fsinfo.contains(fp)) {
+    throw std::runtime_error(std::format("file \"{}\" is already parsed", fp));
+  }
+  std::optional<FwdRef<FileEntity>> file = parser.parse(fp, defines, coverage.has_value());
+  if (not file) {
+    return;
+  }
+  fsinfo.add_file(fp, *file);
+}
+
+void Driver::apply_changes(const std::unordered_set<std::filesystem::path>& added,
+    const std::unordered_set<std::filesystem::path>& changed,
+    const std::unordered_set<std::filesystem::path>& deleted) {
+  for (const auto& filename: deleted) {
+    remove_file(filename);
+  }
+  for (const auto& filename: changed) {
+    remove_file(filename);
+  }
+  // same per-file step as parse(), so that files are tracked in fsinfo too
+  CppParser parser(registry, style);
+  for (const auto& filename: changed) {
+    parse_file(parser, filename);
+  }
+  for (const auto& filename: added) {
+    parse_file(parser, filename);
+  }
+  count();
 }
 
 void Driver::count() {
   if (coverage) {
     try {
+      // counts are recomputed from scratch, also for files parsed earlier
+      reset_coverage();
       auto ext = coverage->extension();
       if (ext == ".gcov") {
         GcovCounter counter;
@@ -348,10 +359,24 @@ void Driver::count() {
   }
 }
 
+void Driver::reset_coverage() {
+  if (not fsinfo.lookup_dir(DEF_ROOT_PATH)) {
+    return; // no files
+  }
+  DirStackController controller{fsinfo};
+  for (auto& [path, dirinfo]: dag_dfs_traverse(controller)) {
+    for (FwdRef<FileEntity> fe: dirinfo.files) {
+      fe->reset_coverage();
+    }
+  }
+}
+
 void Driver::aggregate_stats() {
   DirStackController controller{fsinfo};
   for (auto& [path, dirinfo]:
     dag_dfs_traverse<DfsTraversalType::POST>(controller)) {
+    // recomputed from scratch: children are visited first (post order)
+    dirinfo.stats = LineStats{};
     for(const FwdRef<FileEntity> fe: dirinfo.files) {
       dirinfo.stats += *fe;
     }
@@ -390,44 +415,28 @@ void Driver::run_generation() {
 }
 
 void Driver::remove_file(const std::filesystem::path filename) {
-  fsinfo.remove_file(filename);
-  registry.remove_file(filename);
+  const std::filesystem::path fp = to_cwd_relative(filename);
+  fsinfo.remove_file(fp);
+  registry.remove_file(fp);
 }
 
 void Driver::groups(const YAMLNode& groups_root) {
   if (not groups_root.isSequence("groups")) {
     return;
   }
-  using parent_t = std::optional<FwdRef<GroupEntity>>;
-  std::stack<std::tuple<const YAMLNode::sequence_type&, YAMLNode::sequence_type::const_iterator, parent_t>> stack;
-  const auto& seq = groups_root.sequence("groups");
-  stack.emplace(seq, seq.cbegin(), std::nullopt);
-
-  while(not stack.empty()) {
-    auto& [seq, iter, parent] = stack.top();
-    if (iter == seq.cend()) {
-      stack.pop();
-      continue;
+  for(const auto& s: groups_root.sequence("groups")) {
+    if (not s->isMapping()) {
+      throw std::runtime_error("invalid group mapping");
     }
-    const auto& node = **iter;
-    std::string_view name = node.isValue("name") ? std::string_view{node.value("name")} : "";
-    std::string_view title = node.isValue("title") ? std::string_view{node.value("title")} : "";
-    std::string_view desc = node.isValue("description") ? std::string_view{node.value("description")} : "";
-    parent_t group = parent;
+    constexpr std::string_view EMPTY = "";
+    std::string_view name = s->isValue("name") ? s->value("name") : EMPTY;
+    std::string_view title = s->isValue("title") ? s->value("title") : EMPTY;
+    std::string_view desc = s->isValue("description") ? s->value("description") : EMPTY;
     if (name.size() == 0 or std::all_of(name.begin(), name.end(),
       [](unsigned char c) {return std::isspace(c); })) {
-      // ignore the group
       warn("a group is missing a name in the configuration file.");
     } else {
-      group = parent ? registry.add_group(*parent, name, title, desc)
-        : registry.add_group(name, title, desc);
-    }
-    // move to next
-    ++iter;
-    if (node.isSequence("groups")) {
-      // look for a subsequence and push
-      const auto& child_seq = node.sequence("groups");
-      stack.emplace(child_seq, child_seq.cbegin(), group);
+      registry.add_group(name, title, desc);
     }
   }
 }

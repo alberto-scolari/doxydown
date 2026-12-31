@@ -120,7 +120,6 @@ struct file_catalog_t {
   file_catalog_t& operator=(const file_catalog_t& other) = delete;
 };
 
-namespace {
 template<typename T> struct _children_view_resolver {
   using type = EdgeSeqStorage<T>::const_view_t;
 };
@@ -128,37 +127,10 @@ template<typename T> struct _children_view_resolver {
 template<> struct _children_view_resolver<NamespaceEntity> {
   using type = CountEdgeStorage<NamespaceEntity>::view_t;
 };
-}
 
 class EntityRegistry {
 public:
-
   template<entity T> using children_view_t = _children_view_resolver<T>::type;
-
-private:
-  template<entity T> using edges_map_t =
-    std::unordered_map<FwdHashable, EdgeSeqStorage<T>>;
-
-  template<entity ParentT, entity ChildT> requires container_of<ParentT, ChildT>
-  children_view_t<ChildT> _get_children_view(const FwdRef<ParentT>& e) const {
-    const edges_map_t<ChildT>& _edges = code_edges.get_for<ChildT>();
-    auto it = _edges.find(e);
-    return it != _edges.cend() ? it->second.get_view()
-      : EdgeSeqStorage<ChildT>::get_empty_view();
-  }
-
-  template<entity T> children_view_t<T> _get_children_for(const RefVariant& parent) const {
-    return std::visit([this]<entity ParentT>(const FwdRef<ParentT>& p) -> children_view_t<T> {
-      if constexpr (not container_of<ParentT, T>) {
-        throw std::logic_error(std::format("Entities of type {} have no children of type {}",
-          entity_name<ParentT>(), entity_name<T>()));
-      } else {
-        return this->_get_children_view<ParentT, T>(p);
-      }
-    }, parent);
-  }
-
-public:
 
   EntityRegistry() = delete;
 
@@ -187,11 +159,11 @@ public:
     return res;
   }
 
-  inline FwdRef<GroupEntity> add_group(FwdRef<GroupEntity> parent, auto&&... args) {
-    FwdRef<GroupEntity> child = add_group(std::forward<decltype(args)>(args)...);
-    group_hierarchy[parent].push_back(child);
-    return child;
-  }
+  // inline FwdRef<GroupEntity> add_group(FwdRef<GroupEntity> parent, auto&&... args) {
+  //   FwdRef<GroupEntity> child = add_group(std::forward<decltype(args)>(args)...);
+  //   group_hierarchy[parent].push_back(child);
+  //   return child;
+  // }
 
   template<entity ChildT, entity ParentT> void remove_edges_sequence(const FwdRef<ParentT>& e,
     typename EdgeSeqStorage<ChildT>::sequence_iter& sit) {
@@ -423,7 +395,7 @@ public:
     type_dispatcher(code_edges, [](auto&& em) { em.clear(); });
     group_edges.clear();
     type_dispatcher(code_entities, [](auto&& em) { em.clear(); });
-    group_hierarchy.clear();
+    // group_hierarchy.clear();
     name_group_map.clear();
     group_entities.clear();
     files_map.clear();
@@ -431,6 +403,8 @@ public:
   }
 
 private:
+  template<entity T> using edges_map_t =
+    std::unordered_map<FwdHashable, EdgeSeqStorage<T>>;
 
   FwdList<RootEntity> root;
 
@@ -441,7 +415,7 @@ private:
   FwdList<GroupEntity> group_entities;
   // map: group name -> group entity
   std::unordered_map<std::string_view, FwdRef<GroupEntity>> name_group_map;
-  std::unordered_map<FwdRef<GroupEntity>, std::vector<FwdRef<GroupEntity>>> group_hierarchy;
+  // std::unordered_map<FwdRef<GroupEntity>, std::vector<FwdRef<GroupEntity>>> group_hierarchy;
 
   entity_content<FwdList> code_entities;
 
@@ -456,6 +430,25 @@ private:
   CountEdgeStorage<NamespaceEntity> namespace_edges;
 
   path_unordered_map<path_str_view, file_catalog_t> catalog;
+
+  template<entity ParentT, entity ChildT> requires container_of<ParentT, ChildT>
+  children_view_t<ChildT> _get_children_view(const FwdRef<ParentT>& e) const {
+    const edges_map_t<ChildT>& _edges = code_edges.get_for<ChildT>();
+    auto it = _edges.find(e);
+    return it != _edges.cend() ? it->second.get_view()
+      : EdgeSeqStorage<ChildT>::get_empty_view();
+  }
+
+  template<entity T> children_view_t<T> _get_children_for(const RefVariant& parent) const {
+    return std::visit([this]<entity ParentT>(const FwdRef<ParentT>& p) -> children_view_t<T> {
+      if constexpr (not container_of<ParentT, T>) {
+        throw std::logic_error(std::format("Entities of type {} have no children of type {}",
+          entity_name<ParentT>(), entity_name<T>()));
+      } else {
+        return this->_get_children_view<ParentT, T>(p);
+      }
+    }, parent);
+  }
 };
 
 class EntityFileInserter {

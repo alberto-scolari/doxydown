@@ -116,13 +116,6 @@ TEST_F(EntityRegistryTest, AddGroups) {
   EXPECT_EQ(*registry.get_group("g2"), g2);
 }
 
-TEST_F(EntityRegistryTest, SubgroupsAreListedWithGroups) {
-  FwdRef<GroupEntity> parent = registry.add_group("parent", "Parent", "");
-  registry.add_group(parent, "child", "Child", "");
-  EXPECT_THAT(names(registry.get_groups_view()), ElementsAre("parent", "child"));
-  EXPECT_TRUE(registry.get_group("child").has_value());
-}
-
 // Disabled: add_group() erases the duplicate group and then formats the error
 // message from a string_view into that group's (freed) name, which is a
 // heap-use-after-free (AddressSanitizer aborts the whole test binary).

@@ -424,36 +424,18 @@ void Driver::groups(const YAMLNode& groups_root) {
   if (not groups_root.isSequence("groups")) {
     return;
   }
-  using parent_t = std::optional<FwdRef<GroupEntity>>;
-  std::stack<std::tuple<const YAMLNode::sequence_type&, YAMLNode::sequence_type::const_iterator, parent_t>> stack;
-  const auto& seq = groups_root.sequence("groups");
-  stack.emplace(seq, seq.cbegin(), std::nullopt);
-
-  while(not stack.empty()) {
-    auto& [seq, iter, parent] = stack.top();
-    if (iter == seq.cend()) {
-      stack.pop();
-      continue;
+  for(const auto& s: groups_root.sequence("groups")) {
+    if (not s->isMapping()) {
+      throw std::runtime_error("invalid group mapping");
     }
-    const auto& node = **iter;
-    std::string_view name = node.isValue("name") ? std::string_view{node.value("name")} : "";
-    std::string_view title = node.isValue("title") ? std::string_view{node.value("title")} : "";
-    std::string_view desc = node.isValue("description") ? std::string_view{node.value("description")} : "";
-    parent_t group = parent;
+    std::string_view name = s->isValue("name") ? std::string_view{s->value("name")} : "";
+    std::string_view title = s->isValue("title") ? std::string_view{s->value("title")} : "";
+    std::string_view desc = s->isValue("description") ? std::string_view{s->value("description")} : "";
     if (name.size() == 0 or std::all_of(name.begin(), name.end(),
       [](unsigned char c) {return std::isspace(c); })) {
-      // ignore the group
       warn("a group is missing a name in the configuration file.");
     } else {
-      group = parent ? registry.add_group(*parent, name, title, desc)
-        : registry.add_group(name, title, desc);
-    }
-    // move to next
-    ++iter;
-    if (node.isSequence("groups")) {
-      // look for a subsequence and push
-      const auto& child_seq = node.sequence("groups");
-      stack.emplace(child_seq, child_seq.cbegin(), group);
+      registry.add_group(name, title, desc);
     }
   }
 }
